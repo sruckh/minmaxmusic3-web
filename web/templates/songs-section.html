@@ -50,7 +50,7 @@
         </td>
         <td class="num">{{duration .Duration}}</td>
         {{if $.ShowOwnerColumns}}<td class="num">{{if .Seed}}{{.Seed}}{{else}}—{{end}}</td>{{end}}
-        <td><span class="badge">{{.Engine}}</span></td>
+        <td><span class="badge">{{if eq .Engine "ace_music_v1_flash"}}ACE Flash{{else}}{{.Engine}}{{end}}</span></td>
         <td class="num">
           <time datetime="{{.CreatedAt.Format "2006-01-02T15:04:05Z"}}"
                 x-data="{ formatted: '' }"
@@ -62,7 +62,7 @@
         <td>{{template "share-toggle.html" .}}</td>
         <td style="text-align:right; white-space:nowrap;">
           <div style="display:inline-flex; gap:6px; align-items:center;">
-            <a class="btn btn--ghost btn--sm" href="/audio/{{.ID}}" download>Download</a>
+            {{if .AudioPath}}<a class="btn btn--ghost btn--sm" href="/audio/{{.ID}}" download>Download</a>{{else if .ScoreABC}}<a class="btn btn--ghost btn--sm" href="/songs/{{.ID}}/file/abc" download>ABC</a>{{else if .MasterPath}}<a class="btn btn--ghost btn--sm" href="/songs/{{.ID}}/file/flac" download>FLAC</a>{{end}}
             {{if .CanEdit}}
             <button type="button" class="btn btn--ghost btn--sm btn--danger"
                     hx-delete="/songs/{{.ID}}" hx-disabled-elt="this" hx-sync="this:drop"

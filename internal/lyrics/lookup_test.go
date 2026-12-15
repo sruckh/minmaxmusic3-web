@@ -105,6 +105,11 @@ func TestProviderFailureBoundsAndCancellation(t *testing.T) {
 		want       error
 	}{
 		{"malformed", "{", 200, ErrProvider}, {"oversized", strings.Repeat("x", maxBody+1), 200, ErrProvider}, {"rate limited", "", 429, ErrRateLimited}, {"failure", "private-key local-path", 500, ErrProvider}, {"status error", `{"status":"error"}`, 200, ErrProvider},
+		{"invalid application key", `{"status":"error","error":{"code":4,"message":"private-key local-path"}}`, 400, ErrCredentials},
+		{"invalid key with HTTP 200", `{"status":"error","error":{"code":4}}`, 200, ErrCredentials},
+		{"other AcoustID error", `{"status":"error","error":{"code":3}}`, 400, ErrProvider},
+		{"key text without structured error", `{"message":"invalid API key"}`, 400, ErrProvider},
+		{"oversized credential error", `{"status":"error","error":{"code":4},"padding":"` + strings.Repeat("x", maxBody) + `"}`, 400, ErrProvider},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := testClient(t, func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(tc.status); io.WriteString(w, tc.body) })
@@ -130,6 +135,20 @@ func TestProviderFailureBoundsAndCancellation(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+func TestOtherProvidersCannotReportAcoustIDCredentials(t *testing.T) {
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		io.WriteString(w, `{"status":"error","error":{"code":4,"message":"private-key"}}`)
+	})
+	for _, endpoint := range []string{c.musicbrainz + recording1, c.lrclib + "get"} {
+		var result any
+		err := c.request(context.Background(), http.MethodGet, endpoint, nil, &result)
+		if !errors.Is(err, ErrProvider) {
+			t.Fatalf("unrelated provider classified as AcoustID credentials: %v", err)
+		}
+	}
+}
+
 func TestNoMatchAndPartialFailure(t *testing.T) {
 	c := testClient(t, func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, `{"status":"ok","results":[]}`) })
 	got, err := c.Lookup(context.Background(), "file")

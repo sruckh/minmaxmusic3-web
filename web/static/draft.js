@@ -8,7 +8,7 @@
 // shared browser never hands one account's lyrics to the next.
 
 const MM3_DRAFT_FIELDS = ['idea', 'title', 'lyrics', 'caption', 'dur', 'seed', 'bpm', 'key',
-  'vocals', 'engine', 'cot', 'instrumental', 'mode', 'styleStrength', 'findLyrics'];
+  'vocals', 'engine', 'cot', 'instrumental', 'mode', 'styleStrength', 'findLyrics', 'ace'];
 
 function mm3Defaults() {
   // engine: which model runs this song. Keys match the store's engine
@@ -22,7 +22,9 @@ function mm3Defaults() {
   //   made, unlike the assistant's notes which describe one draft.
   return { idea: '', title: '', lyrics: '', caption: '', dur: 30, seed: null, bpm: 96,
            key: 'C Major', vocals: true, engine: 'minimax', cot: '', instrumental: false,
-           mode: 'create', styleStrength: 'balanced', findLyrics: false };
+           mode: 'create', styleStrength: 'balanced', findLyrics: false,
+           ace: {mode: 'generate', instrumental: false, abc: '', source: '', sourceTitle: '',
+                 streaming: true, count: 2, preserve: 'melody_and_chords', sampler: '', redo: '', score_batch: ''} };
 }
 
 // window.MM3_USER is set by the head template; the empty name is the signed-out
@@ -53,7 +55,7 @@ function mm3ClearDraft() {
 function mm3DraftIsDirty(draft) {
   if (!draft) return false;
   const d = mm3Defaults();
-  return MM3_DRAFT_FIELDS.some(f => draft[f] !== undefined && draft[f] !== d[f]);
+  return MM3_DRAFT_FIELDS.some(f => draft[f] !== undefined && JSON.stringify(draft[f]) !== JSON.stringify(d[f]));
 }
 
 // The slider and the stepper both read dur, so it has to land in range.

@@ -8,6 +8,19 @@
 @source "../templates/**/*.html";
 @source "../../internal/**/*.go";
 
+.ace-controls { min-width: 0; margin-block: 1rem; }
+.ace-controls :is(summary, label) { color: var(--text-secondary); font-size: .9rem; font-weight: 500; }
+.ace-controls summary { cursor: pointer; padding-block: .65rem; }
+.ace-controls details { border-top: 1px solid var(--border); margin-top: .75rem; }
+.ace-controls :is(input:not([type=checkbox]), select, textarea, progress) { width: 100%; min-width: 0; margin-top: .35rem; }
+.ace-controls input[type=checkbox] { width: auto; margin-right: .4rem; accent-color: var(--green); }
+.ace-controls textarea, .ace-controls pre { font: .875rem/1.55 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 22rem; overflow: auto; }
+.ace-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem),1fr)); gap: .875rem; margin-block: 1rem; }
+.ace-actions { display: flex; flex-wrap: wrap; gap: .75rem; align-items: center; margin-block: .75rem; overflow-wrap: anywhere; }
+.ace-actions .btn, .ace-controls > .btn { width: auto; }
+.ace-actions a { text-decoration: underline; text-underline-offset: .2em; }
+.ace-controls progress { accent-color: var(--green); }
+
 :root {
   /* ---- source palette (colors.xml / DESIGN.md) ---- */
   --ink: #000000;

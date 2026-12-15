@@ -1,0 +1,71 @@
+{{define "ace-jobs"}}
+<div x-data="{ids: []}" x-init="fetch('/flash/active').then(r => r.json()).then(data => ids = data || []).catch(() => {})">
+  <template x-for="jobId in ids" :key="jobId">
+    <section class="panel ace-controls" x-data="flashJob()" x-init="watchTake(jobId)">
+      {{template "ace-monitor"}}
+    </section>
+  </template>
+</div>
+{{end}}
+
+{{define "ace-monitor"}}
+<div class="ace-actions" aria-live="polite">
+  <a href="https://acemusic.ai/" rel="noopener" target="_blank">ACE Music</a>
+  <b x-text="job.title || 'Flash'"></b>
+  <span class="badge" x-text="live.Stage || job.state || 'Connecting'"></span>
+  <span x-show="job.count > 1" x-text="`${job.completed} / ${job.count} takes saved`"></span>
+  <span x-show="live.Total > 0" x-text="`${live.Current} / ${live.Total}`"></span>
+</div>
+<progress x-show="live.Total > 0" :value="live.Current || 0" :max="live.Total || 1" aria-label="Current stage"></progress>
+<p class="help" role="status" x-show="job.message || notice" x-text="[job.message,notice].filter(Boolean).join(' ')"></p>
+<div class="ace-actions">
+  <button type="button" class="btn btn--secondary" x-show="job.state === 'running' && job.preview" @click="toggle()" x-text="listening ? 'Mute preview' : 'Listen live'"></button>
+  <template x-for="action in actions" :key="action">
+    <button type="button" class="btn btn--ghost" :disabled="sending || !!pending" @click="control(action)" x-text="({pause:'Pause',resume:'Resume',stop:'Stop and save',cancel:'Cancel',check:'Check status',continue:'Continue variations'})[action]"></button>
+  </template>
+</div>
+<details x-show="live.ABC || job.abc">
+  <summary>Score so far</summary>
+  <pre x-text="live.ABC || job.abc"></pre>
+</details>
+<template x-if="job.state === 'paused'">
+  <div x-init="$nextTick(() => htmx.process($el))">{{template "ace-retake"}}</div>
+</template>
+<template x-for="song in (job.takes || [])" :key="song.id">
+  <div>
+    <div class="ace-actions">
+      <a :href="'/songs/'+song.id" x-text="song.title + (song.stopped ? ' (partial)' : '')"></a>
+      <a x-show="song.audio" :href="'/audio/'+song.id" download>MP3</a>
+      <a x-show="song.master" :href="'/songs/'+song.id+'/file/flac'" download>FLAC</a>
+      <a x-show="song.score" :href="'/songs/'+song.id+'/file/abc'" download>ABC</a>
+      <a :href="'/songs/'+song.id" x-text="song.score ? 'Open score' : 'Open in History'"></a>
+    </div>
+    <template x-if="song.audio"><audio controls preload="none" :src="'/audio/'+song.id" @play="if (listening) toggle()"></audio></template>
+  </div>
+</template>
+{{end}}
+
+{{define "ace-retake"}}
+<details class="ace-controls">
+  <summary>Regenerate ending</summary>
+  <p class="help">Keep the beginning and save a new take. Requires an unexpired Flash checkpoint.</p>
+  <form hx-post="/jobs" hx-target="next .retake-result" hx-sync="this:drop" x-data="{cut: '{{if and .Song (not .Song.AudioPath)}}score{{else}}audio{{end}}'}">
+    <input type="hidden" name="engine" value="ace_music_v1_flash">
+    <input type="hidden" name="mode" value="retake">
+    {{if .Song}}<input type="hidden" name="ace_source" value="{{.Song.ID}}">{{else}}<input type="hidden" name="paused_job" :value="job.id">{{end}}
+    <div class="ace-grid">
+      <label>Keep up to<select x-model="cut">
+        {{if or (not .Song) .Song.AudioPath}}<option value="audio">Time in audio</option>{{end}}
+        {{if or (not .Song) .Song.ScoreABC}}<option value="score">Score boundary</option>{{end}}
+      </select></label>
+      <label x-show="cut === 'audio'">Seconds<input name="seconds" type="number" min="0" max="600" step="any" :disabled="cut !== 'audio'" required></label>
+      <label>Seed<input name="seed" type="number" min="0" max="4294967295" placeholder="Random"></label>
+    </div>
+    <label x-show="cut === 'score'">Keep the exact opening through a complete bar
+      <textarea class="input-lyrics" rows="7" name="abc_prefix" :disabled="cut !== 'score'" required {{if not .Song}}x-init="$el.value = job.abc || ''"{{end}}>{{with .Song}}{{.ScoreABC}}{{end}}</textarea>
+    </label>
+    <button type="submit" class="btn btn--secondary">Create retake</button>
+  </form>
+  <div class="retake-result"></div>
+</details>
+{{end}}

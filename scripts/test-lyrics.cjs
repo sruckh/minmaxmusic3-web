@@ -20,10 +20,14 @@ async function run() {
   const p = page(); let calls = 0;
   reply = async () => { calls++; return success(); };
   p.findLyrics = false; await p.lookupLyrics(); assert.equal(calls, 0);
-  p.findLyrics = true; await p.lookupLyrics(); assert.equal(p.lyrics, 'the words'); assert.equal(p.lookingUp, false);
+  p.findLyrics = true; await p.lookupLyrics(); assert.equal(p.lyrics, '', 'lookup never mixes reference words into replacement lyrics'); assert.equal(p.lookingUp, false);
   p.lyrics = 'my own words'; await p.lookupLyrics(); assert.equal(p.lyrics, 'my own words');
-  p.useFoundLyrics(); assert.equal(p.lyrics, 'my own words', 'replacement requires confirmation');
-  p.lyrics = ''; p.useFoundLyrics(); assert.equal(p.lyrics, 'the words');
+  p.lyrics = 'my replacement';
+  p.useAsReference(); assert.equal(p.referenceLyrics, 'the words'); assert.equal(p.lyrics, 'my replacement');
+  assert.equal(p.referenceConfirmed, true, 'Use this song is the single review action');
+  p.useOriginalLyrics(); assert.equal(p.lyrics, 'the words', 'original words require an explicit action');
+  p.lyricsMatchChanged();
+  assert.equal(p.referenceLyrics, ''); assert.equal(p.referenceConfirmed, false);
 
   const q = page(); let resolve;
   reply = () => new Promise(done => { resolve = done; });

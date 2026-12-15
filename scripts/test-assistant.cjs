@@ -3,13 +3,13 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const root = path.join(__dirname, '..');
-let response, calls = 0;
+let response, calls = 0, lastBody;
 const styleBox = { value: 'my existing style', dispatchEvent() {} };
 const wordsBox = { value: 'my existing words' };
 const context = vm.createContext({
   window: { MM3_USER: 'fixture', MM3_ASSISTANT_MAX_BYTES: 32768 }, TextEncoder, URL, URLSearchParams, AbortController, Event,
   document: { addEventListener() {}, getElementById: id => ({ style: styleBox, words: wordsBox })[id] },
-  fetch: async () => { calls++; return response; },
+  fetch: async (_url, options) => { calls++; lastBody = options.body; return typeof response === 'function' ? response() : response; },
 });
 for (const name of ['draft.js', 'lyrics.js', 'style-assist.js']) vm.runInContext(fs.readFileSync(path.join(root, 'web/static', name), 'utf8'), context);
 const html = fs.readFileSync(path.join(root, 'web/templates/index.html'), 'utf8');
@@ -46,6 +46,44 @@ async function run() {
   await p.ask(); assert.match(p.error, /session expired/); assert.equal(p.lyrics, 'still my words');
   response = { ok: true, status: 200, json: async () => ({ unexpected: true }) };
   await p.ask(); assert.equal(p.lyrics, 'still my words'); assert.equal(p.caption, 'still my style');
+
+  const cover = page(); cover.engine = 'yue2'; cover.mode = 'cover'; cover.coverLyricsMode = 'own';
+  cover.referenceLyrics = '[Verse]\nOriginal phrase';
+  const fitsBefore = calls;
+  await cover.ask(); assert.equal(calls, fitsBefore); assert.match(cover.error, /confirm/);
+  cover.referenceConfirmed = true;
+  response = { ok: true, json: async () => ({ input: '[Verse]\nFitted phrase', instructions: 'different style', notes: ['Approximate phrasing'] }) };
+  await cover.ask();
+  assert.equal(lastBody.get('action'), 'fit_cover'); assert.equal(lastBody.get('mode'), 'cover');
+  assert.equal(lastBody.get('reference_lyrics'), cover.referenceLyrics);
+  assert.equal(lastBody.get('lyrics'), 'keep my words');
+  assert.equal(cover.lyrics, 'keep my words', 'fitting is preview-only');
+  assert.equal(cover.caption, 'keep my style'); assert.equal(cover.fitPreview.lyrics, '[Verse]\nFitted phrase');
+  cover.applyFittedLyrics(); assert.equal(cover.lyrics, '[Verse]\nFitted phrase'); assert.equal(cover.caption, 'keep my style');
+  await cover.ask(); cover.lyrics = 'typed after proposal'; cover.applyFittedLyrics();
+  assert.equal(cover.lyrics, 'typed after proposal'); assert.match(cover.fitMessage, /changed/);
+  cover.referenceLyrics = '詞'.repeat(11000); const limitBefore = calls;
+  await cover.ask(); assert.equal(calls, limitBefore); assert.match(cover.error, /combined/);
+  cover.referenceLyrics = 'source words';
+  let finishFit;
+  response = () => new Promise(resolve => { finishFit = resolve; });
+  const pendingFit = cover.ask();
+  cover.recordingChanged(null);
+  finishFit({ ok: true, json: async () => ({ input: 'stale words' }) });
+  await pendingFit; assert.equal(cover.lyrics, 'typed after proposal'); assert.equal(cover.fitPreview, null);
+  assert.equal(cover.referenceLyrics, ''); assert.equal(cover.referenceConfirmed, false);
+  assert.equal(vm.runInContext("MM3_DRAFT_FIELDS.includes('referenceLyrics') || MM3_DRAFT_FIELDS.includes('fitPreview')", context), false);
+  assert.match(html, /Use draft/);
+  const fresh = page(); fresh.engine = 'yue2'; fresh.mode = 'cover';
+  fresh.referenceLyrics = 'Original reference'; fresh.referenceConfirmed = true;
+  fresh.idea = 'A completely new story'; fresh.lyrics = 'Do not preserve this old draft';
+  response = { ok: true, json: async () => ({ input: 'New story words', notes: [] }) };
+  await fresh.fitLyrics();
+  assert.equal(lastBody.get('lyrics'), '', 'Write new lyrics must not silently become a rewrite');
+  assert.equal(lastBody.get('idea'), fresh.idea);
+  assert.equal(fresh.lyrics, 'Do not preserve this old draft');
+  fresh.coverLyricsMode = 'own'; fresh.applyFittedLyrics();
+  assert.equal(fresh.lyrics, 'Do not preserve this old draft', 'switching intent invalidates proposals');
 
   const style = vm.runInContext('mm3StyleRewrite()', context);
   style.cfg = { target: 'style', lyrics: 'words', engine: 'minimax' }; style.change = 'make it softer';

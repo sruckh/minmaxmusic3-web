@@ -33,6 +33,12 @@ infisical.env
 # tracked. If a dot-dir ever needs to ship (e.g. .github/workflows), add an
 # explicit `!.github/` exception below this line.
 .*/
+# Share only the Flash recovery note, never the rest of the local Trail state.
+!/.trail/
+/.trail/*
+!/.trail/learnings/
+/.trail/learnings/*
+!/.trail/learnings/2026-12-15-recover-flash-variations-by-child-and-sruckh.md
 .mcp.json
 node_modules/
 

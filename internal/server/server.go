@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/sruckh/minmaxmusic3-web/internal/ace"
 	"github.com/sruckh/minmaxmusic3-web/internal/config"
 	"github.com/sruckh/minmaxmusic3-web/internal/llm"
 	"github.com/sruckh/minmaxmusic3-web/internal/lyrics"
@@ -27,10 +28,7 @@ type Server struct {
 	log *slog.Logger
 	tpl *template.Template
 	st  *store.Store
-	// rps holds one RunPod client per engine, keyed by the store's engine
-	// constants. A map rather than a field per engine, because the worker's
-	// dispatch is itself keyed by a job's engine — the lookup and the
-	// configuration stay the same shape, and a third engine is one entry.
+	// Queue engines only. Flash uses the direct client on the worker.
 	rps           map[string]*runpod.Client
 	llm           *llm.Client
 	wk            *worker.Worker
@@ -102,6 +100,10 @@ func New(cfg *config.Config, log *slog.Logger) (*Server, error) {
 			// the same keys the RunPod clients and the worker use, so "which
 			// engine" has one vocabulary across the app.
 			Profiles: map[string]llm.Profile{
+				store.EngineAce: {
+					System: `Write a song for ACE Music V1 Flash. Return only JSON with input (lyrics with section tags on separate lines) and instructions (a short musical caption describing sound, style and arrangement). Keep both strings together within 4096 characters. Preserve supplied words unless asked to change them.`, Parse: llm.ParseDraft,
+					StyleSystem: `Revise the ACE Music V1 Flash caption in the requested direction. Return only the new caption in one concise line of musical language, without headings or lyrics.`, ParseStyle: llm.ParseYue2Style,
+				},
 				store.EngineMiniMax: {
 					System:      assistantPrompt(cfg, log, "llm-assistant-system-prompt.md"),
 					Parse:       llm.ParseDraft,
@@ -125,6 +127,7 @@ func New(cfg *config.Config, log *slog.Logger) (*Server, error) {
 // set its system prompt names, and the order leads with the two it calls most
 // reliable so the likely choice sits leftmost.
 var sectionTagsByEngine = map[string][]string{
+	store.EngineAce: {"Intro", "Verse", "Pre-Chorus", "Chorus", "Bridge", "Instrumental", "Outro"},
 	store.EngineMiniMax: {"Intro", "Verse", "Pre-Chorus", "Chorus",
 		"Post-Chorus", "Bridge", "Instrumental", "Solo", "Outro"},
 	store.EngineYue2: {"Verse", "Chorus", "Pre-Chorus", "Bridge",
@@ -177,6 +180,9 @@ func (s *Server) Start() error {
 		s.log.Info("static-admin sessions revoked at start", "count", n)
 	}
 	s.wk = worker.New(st, s.rps, s.log, s.cfg.AudioDir, s.cfg.MaxInFlight)
+	if s.cfg.AceEnabled() {
+		s.wk.Flash = &worker.Flash{Client: &ace.Client{BaseURL: "https://" + s.cfg.AceEndpoint + ".api.runpod.ai", RunPodKey: s.cfg.AceRunPodKey, Key: s.cfg.AceKey}}
+	}
 	return nil
 }
 
@@ -228,7 +234,8 @@ func (s *Server) Routes() http.Handler {
 	// holds, so the form can only offer an engine with an endpoint behind it.
 	rt.handleFunc("GET /{$}", s.page("index.html", map[string]any{
 		"Page": "index", "TagsJSON": sectionTagsJSON, "Yue2Enabled": s.cfg.Yue2Enabled(),
-		"LyricsEnabled":          s.cfg.Yue2Enabled() && s.lyrics.Available(),
+		"AceEnabled":             s.cfg.AceEnabled(),
+		"LyricsEnabled":          (s.cfg.Yue2Enabled() || s.cfg.AceEnabled()) && s.lyrics.Available(),
 		"AssistantMaxInputBytes": llm.MaxInputBytes,
 	}))
 

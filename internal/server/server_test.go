@@ -53,7 +53,7 @@ func TestIndexPage(t *testing.T) {
 	// JSON string that came out HTML-escaped would still contain the tag names
 	// above while being unparseable by the browser — so assert on the syntax,
 	// not on the words.
-	if !strings.Contains(body, `{"minimax":[`) {
+	if !strings.Contains(body, `"minimax":[`) {
 		t.Error("the tag JSON is not embedded unescaped; the panel could not read it")
 	}
 

@@ -23,6 +23,7 @@ func TestAssistantErrorProtocol(t *testing.T) {
 		{llm.ErrRefused, 422, "assistant-refused"}, {llm.ErrRateLimited, 429, "assistant-rate-limited"},
 		{llm.ErrTimeout, 504, "assistant-timeout"}, {llm.ErrUnavailable, 503, "assistant-unavailable"},
 		{llm.ErrUnparseable, 502, "assistant-unparseable"},
+		{llm.ErrCoverContext, 400, "assistant-cover-reference"},
 	} {
 		t.Run(tc.key, func(t *testing.T) {
 			r := httptest.NewRecorder()

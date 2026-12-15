@@ -28,6 +28,7 @@ async function mm3AssistantError(res, kind = 'draft') {
     'assistant-unparseable': `The assistant returned an unreadable ${kind}. Your text is unchanged; try rephrasing the request.`,
     'assistant-rate-limited': 'The AI service is busy. Retry in a minute.',
     'assistant-bad-form': 'Could not read that request. Try again.',
+    'assistant-cover-reference': 'Review and confirm the reference lyrics, then add an idea or replacement draft before fitting.',
     'empty-idea': 'Describe the song or changes you want.',
     'empty-change': 'Describe how you want the style to change.',
   };

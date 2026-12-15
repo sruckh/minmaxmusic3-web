@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"regexp"
 	"strconv"
 )
 
@@ -28,8 +29,9 @@ type Config struct {
 	AudioDir       string
 	MaxInFlight    int
 
-	RunPodEndpoint string
-	RunPodAPIKey   string
+	AceEndpoint, AceRunPodKey, AceKey string
+	RunPodEndpoint                    string
+	RunPodAPIKey                      string
 	// Yue2Endpoint is the second inference engine's endpoint.
 	Yue2Endpoint string
 	// Yue2APIKey is optional. Both engines most likely share one RunPod
@@ -87,6 +89,12 @@ func (c *Config) Yue2Enabled() bool {
 	return c.Yue2Endpoint != "" && c.Yue2Key() != ""
 }
 
+var endpointID = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9-]{0,62}$`)
+
+func (c *Config) AceEnabled() bool {
+	return endpointID.MatchString(c.AceEndpoint) && len(c.AceKey) >= 32 && c.AceRunPodKey != ""
+}
+
 func env(key, def string) string {
 	if v := os.Getenv(key); v != "" {
 		return v
@@ -105,6 +113,9 @@ func Load() (*Config, error) {
 		DBPath:             env("MM3_DB_PATH", "/data/mm3.db"),
 		AudioDir:           env("MM3_AUDIO_DIR", "/data/audio"),
 		MaxInFlight:        2,
+		AceEndpoint:        os.Getenv("ACE_MUSIC_RUNPOD_ENDPOINT"),
+		AceRunPodKey:       os.Getenv("ACE_MUSIC_RUNPOD_API"),
+		AceKey:             os.Getenv("ACE_MUSIC_API_KEY"),
 		RunPodEndpoint:     os.Getenv("RUNPOD_ENDPOINT"),
 		RunPodAPIKey:       os.Getenv("RUNPOD_API_KEY"),
 		Yue2Endpoint:       os.Getenv("YUE2_RUNPOD_ENDPOINT"),
@@ -146,7 +157,7 @@ func (c *Config) Summary() string {
 		present(c.LLMBaseURL), present(c.LLMModelID), c.LLMAPIKey != "",
 		c.LLMThinking, c.LLMReasoningEffort,
 		present(c.AdminUser), c.AdminPassword != "", c.AdminLoginEnabled(), c.AcoustIDAPIKey != "",
-	)
+	) + fmt.Sprintf(" ace_enabled=%t", c.AceEnabled())
 }
 
 func present(v string) string {

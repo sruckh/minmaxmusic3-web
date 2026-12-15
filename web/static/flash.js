@@ -1,0 +1,150 @@
+// Retain a token across lost responses and rapid double clicks, but not edits.
+const flashSubmissions = new WeakMap();
+document.addEventListener('input', event => flashSubmissions.delete(event.target.form));
+document.addEventListener('submit', ({target: form}) => {
+  if (form.getAttribute('hx-post') !== '/jobs' || form.elements.engine?.value !== 'ace_music_v1_flash') return;
+  if (!flashSubmissions.has(form)) {
+    flashSubmissions.set(form, Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-'));
+  }
+  const token = document.createElement('input');
+  token.type = 'hidden'; token.name = 'submission'; token.value = flashSubmissions.get(form);
+  form.append(token);
+  setTimeout(() => token.remove(), 0);
+}, true);
+document.addEventListener('htmx:after:request', ({detail: {ctx}}) => {
+  const form = ctx.sourceElement, token = flashSubmissions.get(form);
+  if (token && ctx.response.ok) {
+    setTimeout(() => { if (flashSubmissions.get(form) === token) flashSubmissions.delete(form); }, 800);
+  }
+});
+
+// The editor never replaces a draft with a validation response without consent.
+function flashEditor() {
+  return {
+    shift: '', tempo: '', busy: false, message: '', proposal: '', revision: 0,
+    reset() { this.revision++; this.proposal = ''; this.message = ''; },
+    async check(action, abc) {
+      this.reset();
+      const rev = this.revision;
+      this.busy = true;
+      this.message = action === 'edit' ? 'Adjusting…' : 'Checking with Flash…';
+      try {
+        const body = new URLSearchParams({action, abc, transpose: this.shift || '', tempo: this.tempo || ''});
+        const response = await fetch('/flash/score', {method: 'POST', body});
+        if (!response.ok) throw Error(await response.text());
+        const data = await response.json();
+        if (rev !== this.revision) return;
+        if (data.abc !== abc) this.proposal = data.abc;
+        this.message = data.trimmed ? 'Flash trimmed the score. Compare the complete bars before rendering.' :
+          action === 'edit' ? 'Review the changes below.' : 'Valid score.';
+      } catch (e) { if (rev === this.revision) this.message = e.message; }
+      finally { this.busy = false; }
+    }
+  };
+}
+
+// The server holds a short rolling preview. Decode stereo float32 in absolute
+// frame order; Web Audio handles resampling to the listener's output device.
+function flashPlayer() {
+  let context, next = 0, cursor = 0, take = '';
+  function stop() {
+    if (context) context.close().catch(() => {});
+    context = null; next = cursor = 0; take = '';
+  }
+  return {
+    stop,
+    async start() {
+      stop(); context = new AudioContext(); await context.resume();
+    },
+    query() { return context ? `?listen=1&after=${cursor}&take=${encodeURIComponent(take)}` : ''; },
+    play(id, chunks) {
+      if (!context) return '';
+      if (id !== take) {
+        if (take) { stop(); return 'Next variation ready to preview.'; }
+        take = id; cursor = 0;
+      }
+      let notice = '';
+      for (const chunk of chunks || []) {
+        const raw = atob(chunk.PCM);
+        if (!raw.length || raw.length % 8) continue;
+        const frames = raw.length / 8;
+        const skip = Math.max(0, cursor - chunk.Start);
+        if (skip >= frames) continue;
+        if (chunk.Start > cursor) notice = 'Joined mid-take. The final recording will include the earlier audio.';
+        cursor = chunk.Start + frames;
+        if (next > context.currentTime + 8) { notice = 'Preview skipped ahead to keep up.'; continue; }
+        const bytes = new DataView(Uint8Array.from(raw, c => c.charCodeAt(0)).buffer);
+        const buffer = context.createBuffer(2, frames - skip, 48000);
+        const left = buffer.getChannelData(0), right = buffer.getChannelData(1);
+        for (let i = skip; i < frames; i++) {
+          left[i-skip] = bytes.getFloat32(i*8, true);
+          right[i-skip] = bytes.getFloat32(i*8+4, true);
+        }
+        const node = context.createBufferSource();
+        node.buffer = buffer; node.connect(context.destination);
+        next = Math.max(next, context.currentTime + 0.08);
+        node.start(next); next += buffer.duration;
+      }
+      return notice;
+    }
+  };
+}
+
+function flashJob() {
+  const player = flashPlayer();
+  let path, timer, disposed = false, generation = 0;
+  return {
+    job: {}, live: {}, notice: '', listening: false, sending: false, pending: '',
+    watchTake(id) { path = '/flash/jobs/' + encodeURIComponent(id); this.poll(); },
+    destroy() { disposed = true; clearTimeout(timer); player.stop(); },
+    get actions() {
+      switch (this.job.state) {
+        case 'queued': return this.job.action ? [] : ['cancel'];
+        case 'running': return this.live.Controllable ? (this.job.mode === 'score/transcribe' ? ['cancel'] : ['pause','stop','cancel']) : [];
+        case 'paused': return ['resume','stop','cancel'];
+        case 'interrupted': return ['resume'];
+        case 'uncertain': return ['check'];
+        case 'partial': return ['continue'];
+        default: return [];
+      }
+    },
+    async toggle() {
+      if (this.listening) { player.stop(); this.listening = false; return; }
+      document.querySelectorAll('audio').forEach(el => el.pause());
+      try { await player.start(); this.listening = true; this.notice = 'Waiting for audio…'; }
+      catch { player.stop(); this.notice = 'Live playback is unavailable. Listen to the finished recording instead.'; }
+    },
+    async control(action) {
+      if (this.sending || this.pending) return;
+      if (action === 'cancel' && !confirm('Cancel this take without saving its unfinished audio?')) return;
+      this.sending = true;
+      try {
+        const body = new URLSearchParams({action, take: this.live.Take || ''});
+        const res = await fetch(path, {method: 'POST', body});
+        if (!res.ok) throw Error(await res.text());
+        this.pending = action; this.notice = 'Requested: ' + action;
+        clearTimeout(timer); await this.poll();
+      } catch (e) { this.notice = e.message; }
+      finally { this.sending = false; }
+    },
+    async poll() {
+      const seq = ++generation;
+      try {
+        const res = await fetch(path + player.query(), {cache: 'no-store'});
+        if (res.status === 404 || res.redirected) { player.stop(); this.notice = 'Take unavailable. Refresh to check your session.'; return; }
+        if (!res.ok) throw Error();
+        const data = await res.json();
+        if (disposed || seq !== generation) return;
+        const {audio, live, ...job} = data;
+        if (job.state !== this.job.state || live?.Take !== this.live.Take) { this.pending = ''; this.notice = ''; }
+        this.job = job; this.live = live || {};
+        if (!['running','queued'].includes(job.state)) { player.stop(); this.listening = false; return; }
+        if (this.listening && audio?.length) {
+          this.notice = player.play(live.Take, audio);
+          if (!player.query()) this.listening = false;
+        }
+      } catch { this.notice = 'Reconnecting to this take…'; }
+      if (!disposed && seq === generation) timer = setTimeout(() => this.poll(), this.listening ? 500 : 2000);
+    }
+  };
+}

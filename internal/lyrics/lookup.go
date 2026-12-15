@@ -21,6 +21,7 @@ import (
 
 var (
 	ErrUnavailable  = errors.New("lyrics lookup is unavailable")
+	ErrCredentials  = errors.New("AcoustID rejected the application API key")
 	ErrInvalidAudio = errors.New("unsupported or invalid audio")
 	ErrProvider     = errors.New("lyrics provider could not complete lookup")
 	ErrRateLimited  = errors.New("lyrics provider rate limited lookup")
@@ -259,11 +260,24 @@ func (c *Client) request(ctx context.Context, method, endpoint string, form url.
 	if resp.StatusCode == http.StatusNotFound {
 		return errNotFound
 	}
-	if resp.StatusCode != http.StatusOK {
-		return ErrProvider
-	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
 	if err != nil || len(data) > maxBody {
+		return ErrProvider
+	}
+	// AcoustID reports a bad client key as code 4, normally with HTTP 400.
+	// Classify only its structured error; never expose the provider's raw text.
+	if endpoint == c.acoustid && (resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusBadRequest) {
+		var failure struct {
+			Status string `json:"status"`
+			Error  struct {
+				Code int `json:"code"`
+			} `json:"error"`
+		}
+		if json.Unmarshal(data, &failure) == nil && failure.Status == "error" && failure.Error.Code == 4 {
+			return ErrCredentials
+		}
+	}
+	if resp.StatusCode != http.StatusOK {
 		return ErrProvider
 	}
 	if json.Unmarshal(data, out) != nil {

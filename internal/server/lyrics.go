@@ -16,8 +16,8 @@ import (
 func (s *Server) handleLyricsLookup(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	fail := func(code int, message string) { writeJSON(w, code, map[string]string{"error": message}) }
-	if !s.cfg.Yue2Enabled() || !s.lyrics.Available() {
-		fail(http.StatusServiceUnavailable, "Lyrics lookup is not configured. You can still supply lyrics or let YuE2 transcribe the recording.")
+	if (!s.cfg.Yue2Enabled() && !s.cfg.AceEnabled()) || !s.lyrics.Available() {
+		fail(http.StatusServiceUnavailable, "Lyrics lookup is not configured. You can still supply lyrics.")
 		return
 	}
 	if !s.lyricsLimiter.allow(s.caller(r).UserID) {
@@ -69,9 +69,11 @@ func (s *Server) handleLyricsLookup(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		switch {
 		case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
-			fail(http.StatusGatewayTimeout, "Lyrics lookup took too long. Retry, supply the words, or leave them blank for transcription.")
+			fail(http.StatusGatewayTimeout, "Lyrics lookup took too long. Retry or supply the words.")
 		case errors.Is(err, lyrics.ErrInvalidAudio):
 			fail(http.StatusBadRequest, "Could not identify that audio. Try a WAV, MP3, FLAC, Ogg, M4A or AAC file.")
+		case errors.Is(err, lyrics.ErrCredentials):
+			fail(http.StatusServiceUnavailable, "Lyrics lookup is misconfigured: AcoustID rejected its application API key. Ask the administrator to update MM3_ACOUSTID_API_KEY in Infisical and restart the app. You can still supply lyrics.")
 		case errors.Is(err, lyrics.ErrRateLimited):
 			w.Header().Set("Retry-After", "60")
 			fail(http.StatusTooManyRequests, "The lyrics service is busy — retry in a minute.")

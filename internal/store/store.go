@@ -79,10 +79,9 @@ const ownedBy = `(user_id = ? OR ?)`
 
 func (a Access) args() []any { return []any{a.UserID, a.Admin} }
 
-// Engines name the serverless model that will run a job. The worker resolves
-// the RunPod client and the request shape from this value, so a third engine
-// is a new constant and a new case rather than a new code path.
+// The engine is fixed at submission, including during recovery.
 const (
+	EngineAce     = "ace_music_v1_flash"
 	EngineMiniMax = "minimax"
 	EngineYue2    = "yue2"
 )
@@ -97,12 +96,16 @@ const (
 )
 
 type Job struct {
-	ID       string
-	State    string
-	RunPodID string
-	UserID   string
-	Lyrics   string
-	Caption  string
+	// Immutable private request (may include a signed source); never serialize jobs to clients.
+	AceInput  string
+	AceAction string
+	AceCursor int // completed variations
+	ID        string
+	State     string
+	RunPodID  string
+	UserID    string
+	Lyrics    string
+	Caption   string
 	// Engine and Mode select which endpoint runs this job and what it is asked
 	// to do. Both are resolved at submit time from what was stored, so a job's
 	// behaviour is fixed when it is queued and never re-read from configuration.
@@ -167,12 +170,14 @@ type Job struct {
 }
 
 type Song struct {
-	ID       string
-	JobID    string
-	UserID   string
-	IsPublic bool
-	Lyrics   string
-	Caption  string
+	MasterPath, MetadataPath string
+	Checkpoint               bool
+	ID                       string
+	JobID                    string
+	UserID                   string
+	IsPublic                 bool
+	Lyrics                   string
+	Caption                  string
 	// Idea is the assistant prompt the job was drafted from, if any — see
 	// the field of the same name on Job.
 	Idea      string
@@ -576,6 +581,12 @@ CREATE INDEX IF NOT EXISTS idx_cover_uploads_user_id ON cover_uploads(user_id);
 // addedColumns are the columns added after a table was first created, in
 // order. Existing rows fall to the legacy owner and stay private.
 var addedColumns = []struct{ table, col, ddl string }{
+	{"jobs", "ace_input", `ALTER TABLE jobs ADD COLUMN ace_input TEXT NOT NULL DEFAULT ''`},
+	{"jobs", "ace_action", `ALTER TABLE jobs ADD COLUMN ace_action TEXT NOT NULL DEFAULT ''`},
+	{"jobs", "ace_cursor", `ALTER TABLE jobs ADD COLUMN ace_cursor INTEGER NOT NULL DEFAULT 0`},
+	{"songs", "master_path", `ALTER TABLE songs ADD COLUMN master_path TEXT NOT NULL DEFAULT ''`},
+	{"songs", "metadata_path", `ALTER TABLE songs ADD COLUMN metadata_path TEXT NOT NULL DEFAULT ''`},
+	{"songs", "checkpoint", `ALTER TABLE songs ADD COLUMN checkpoint INTEGER NOT NULL DEFAULT 0`},
 	{"jobs", "user_id", `ALTER TABLE jobs ADD COLUMN user_id TEXT NOT NULL DEFAULT '` + LegacyUserID + `'`},
 	{"songs", "user_id", `ALTER TABLE songs ADD COLUMN user_id TEXT NOT NULL DEFAULT '` + LegacyUserID + `'`},
 	{"songs", "is_public", `ALTER TABLE songs ADD COLUMN is_public INTEGER NOT NULL DEFAULT 0`},
@@ -702,11 +713,11 @@ func (s *Store) CreateJob(j *Job) error {
 	_, err := s.db.Exec(
 		`INSERT INTO jobs (id, state, user_id, lyrics, caption, idea, title, duration_s, seed,
 		  engine, mode, cot, abc, source_audio, instrumental, source_song_id, cfg_scale,
-		  created_at, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		  ace_input, created_at, updated_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		j.ID, StateQueued, owner(j.UserID), j.Lyrics, j.Caption, j.Idea, j.Title, j.Duration, j.Seed,
 		engineOr(j.Engine), modeOr(j.Mode), j.Cot, j.ABC, j.SourceAudio, j.Instrumental,
-		j.SourceSongID, j.CfgScale, j.CreatedAt.UTC(), j.CreatedAt.UTC())
+		j.SourceSongID, j.CfgScale, j.AceInput, j.CreatedAt.UTC(), j.CreatedAt.UTC())
 	return err
 }
 
@@ -772,7 +783,7 @@ func (s *Store) FailJob(id, reason string) error {
 
 const jobCols = `id, state, runpod_id, user_id, lyrics, caption, idea, title, duration_s,
 	seed, error, retries, created_at, started_at, updated_at, engine, mode, cot, abc,
-	source_audio, instrumental, source_song_id, cfg_scale`
+	source_audio, instrumental, source_song_id, cfg_scale, ace_input, ace_action, ace_cursor`
 
 func scanJob(sc interface{ Scan(...any) error }, j *Job) error {
 	// started_at is NULL until the job reaches a GPU, so it cannot scan
@@ -781,7 +792,7 @@ func scanJob(sc interface{ Scan(...any) error }, j *Job) error {
 	if err := sc.Scan(&j.ID, &j.State, &j.RunPodID, &j.UserID, &j.Lyrics, &j.Caption,
 		&j.Idea, &j.Title, &j.Duration, &j.Seed, &j.Error, &j.Retries, &j.CreatedAt, &started,
 		&j.UpdatedAt, &j.Engine, &j.Mode, &j.Cot, &j.ABC, &j.SourceAudio, &j.Instrumental,
-		&j.SourceSongID, &j.CfgScale); err != nil {
+		&j.SourceSongID, &j.CfgScale, &j.AceInput, &j.AceAction, &j.AceCursor); err != nil {
 		return err
 	}
 	j.StartedAt = nil
@@ -831,8 +842,20 @@ func (s *Store) ActiveJobs() ([]*Job, error) {
 }
 
 func (s *Store) jobsByState(state string, limit int) ([]*Job, error) {
+	return s.selectJobs(state, limit, "")
+}
+
+func (s *Store) Dispatchable(limit int, flashBusy bool) ([]*Job, error) {
+	exclude := ""
+	if flashBusy {
+		exclude = EngineAce
+	}
+	return s.selectJobs(StateQueued, limit, exclude)
+}
+
+func (s *Store) selectJobs(state string, limit int, exclude string) ([]*Job, error) {
 	rows, err := s.db.Query(`SELECT `+jobCols+`
-		FROM jobs WHERE state = ? ORDER BY created_at LIMIT ?`, state, limit)
+		FROM jobs WHERE state = ? AND engine <> ? ORDER BY created_at LIMIT ?`, state, exclude, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -876,11 +899,11 @@ func (s *Store) CreateSong(g *Song) error {
 	_, err := s.db.Exec(
 		`INSERT OR IGNORE INTO songs (id, job_id, user_id, is_public, lyrics, caption, idea,
 		  duration_s, seed, engine, delivery, audio_path, title, created_at,
-		  mode, cot, score_abc, source_song_id, truncated)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		  mode, cot, score_abc, source_song_id, truncated, master_path, metadata_path, checkpoint)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		g.ID, g.JobID, owner(g.UserID), g.IsPublic, g.Lyrics, g.Caption, g.Idea, g.Duration, g.Seed,
 		engineOr(g.Engine), g.Delivery, g.AudioPath, g.Title, g.CreatedAt.UTC(),
-		modeOr(g.Mode), g.Cot, g.ScoreABC, g.SourceSongID, g.Truncated)
+		modeOr(g.Mode), g.Cot, g.ScoreABC, g.SourceSongID, g.Truncated, g.MasterPath, g.MetadataPath, g.Checkpoint)
 	return err
 }
 
@@ -888,12 +911,12 @@ func (s *Store) CreateSong(g *Song) error {
 // never be added to one query and forgotten in another.
 const songCols = `id, job_id, user_id, is_public, lyrics, caption, idea, duration_s, seed,
 	engine, delivery, audio_path, title, created_at, mode, cot, score_abc, source_song_id,
-	truncated`
+	truncated, master_path, metadata_path, checkpoint`
 
 func scanSong(sc interface{ Scan(...any) error }, g *Song) error {
 	return sc.Scan(&g.ID, &g.JobID, &g.UserID, &g.IsPublic, &g.Lyrics, &g.Caption, &g.Idea,
 		&g.Duration, &g.Seed, &g.Engine, &g.Delivery, &g.AudioPath, &g.Title, &g.CreatedAt,
-		&g.Mode, &g.Cot, &g.ScoreABC, &g.SourceSongID, &g.Truncated)
+		&g.Mode, &g.Cot, &g.ScoreABC, &g.SourceSongID, &g.Truncated, &g.MasterPath, &g.MetadataPath, &g.Checkpoint)
 }
 
 // Song returns a song the caller is allowed to see, or nil. A non-owner is
@@ -1275,6 +1298,11 @@ func userFiles(tx *sql.Tx, id string) ([]string, error) {
 	//
 	// Without this an upload had no owner recorded anywhere, so a deleted
 	// account left its file on disk forever with nothing able to find it.
+	extra, err := queryStrings(tx, `SELECT master_path FROM songs WHERE user_id = ? AND master_path <> '' UNION ALL SELECT metadata_path FROM songs WHERE user_id = ? AND metadata_path <> ''`, id, id)
+	if err != nil {
+		return nil, err
+	}
+	paths = append(paths, extra...)
 	uploads, err := queryStrings(tx, `SELECT name FROM cover_uploads WHERE user_id = ? AND name <> ''`, id)
 	if err != nil {
 		return nil, err

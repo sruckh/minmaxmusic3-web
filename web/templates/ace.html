@@ -1,0 +1,103 @@
+{{define "ace-mode"}}
+<template x-if="isAce">
+  <div class="ace-controls">
+    <div class="ace-grid">
+      <label>What to make
+        <select name="mode" x-model="ace.mode" id="ace-mode">
+          <option value="generate">New song</option>
+          <option value="cover">Cover a recording</option>
+          <option value="score/transcribe">Transcribe recording to score</option>
+          <option value="score/generate">Compose score only</option>
+          <option value="score/render">Render ABC score</option>
+          <option value="variations">Variations</option>
+        </select>
+      </label>
+      <label x-show="isRecording">Preserve
+        <select name="preserve" x-model="ace.preserve" :disabled="!isRecording">
+          <option value="melody_and_chords">Melody and chords</option><option value="melody_only">Melody only</option>
+        </select>
+      </label>
+      <label x-show="ace.mode === 'variations'">Takes (2–8)
+        <input name="count" type="number" min="2" max="8" x-model="ace.count" :disabled="ace.mode !== 'variations'" required>
+      </label>
+    </div>
+    <div class="ace-actions">
+      <label x-show="!transcribing"><input type="checkbox" name="instrumental" x-model="ace.instrumental" :disabled="transcribing"> Instrumental</label>
+      <a href="https://acemusic.ai/" target="_blank" rel="noopener">ACE Music</a>
+    </div>
+    <p class="help" x-show="isRecording">Up to 10 minutes and 64 MiB. Flash transcribes music, not words.</p>
+    <p class="help" x-show="ace.mode === 'score/generate'">You’ll get editable ABC notation without an audio track.</p>
+    <p class="help" x-show="ace.mode === 'variations'">Each take is a separate render and will appear in History.</p>
+    <template x-if="ace.source && (isRecording || ace.mode === 'score/render')">
+      <div class="ace-actions">
+        <input type="hidden" name="ace_source" :value="ace.source">
+        <span x-text="'From History: ' + ace.sourceTitle"></span>
+        <button class="btn btn--ghost" type="button" @click="ace.source = ''; resetRecording()" x-show="isRecording">Upload instead</button>
+      </div>
+    </template>
+  </div>
+</template>
+{{end}}
+
+{{define "ace-editor"}}
+<template x-if="isAce && ['score/render','variations'].includes(ace.mode)">
+  <div class="ace-controls" x-data="flashEditor()">
+    <label for="ace-abc" class="field-label" x-text="ace.mode === 'variations' ? 'ABC score (optional)' : 'ABC score'"></label>
+    <textarea id="ace-abc" class="input-lyrics" spellcheck="false" rows="10" name="abc" x-model="ace.abc" @input="reset()" placeholder="Paste ABC notation here or open a score from History."></textarea>
+    <div class="ace-grid">
+      <label>Shift (semitones)<input type="number" min="-6" max="6" x-model="shift" placeholder="0"></label>
+      <label>Score tempo (BPM)<input type="number" min="20" max="400" x-model="tempo" placeholder="Unchanged"></label>
+    </div>
+    <div class="ace-actions">
+      <button type="button" class="btn btn--secondary" :disabled="busy || !ace.abc.trim() || (!shift && !tempo)" @click="check('edit', ace.abc)">Preview changes</button>
+      <button type="button" class="btn btn--secondary" :disabled="busy || !ace.abc.trim()" @click="check('validate', ace.abc)">Validate score</button>
+      <span role="status" class="help" x-text="message"></span>
+    </div>
+    <div x-show="proposal">
+      <label for="ace-proposed">Proposed score</label>
+      <textarea id="ace-proposed" class="input-lyrics" readonly rows="8" :value="proposal"></textarea>
+      <div class="ace-actions">
+        <button type="button" class="btn" @click="ace.abc = proposal; shift = ''; tempo = ''; reset()">Use this score</button>
+        <button type="button" class="btn btn--ghost" @click="reset()">Keep draft</button>
+      </div>
+    </div>
+  </div>
+</template>
+{{end}}
+
+{{define "ace-settings"}}
+<template x-if="isAce && !transcribing">
+  <div class="ace-controls">
+    <div class="ace-grid">
+      <label>Duration (s)<input type="number" name="duration" min="0.08" max="600" step="any" x-model="ace.duration" :placeholder="isCover ? 'Recording length' : 'Auto'"></label>
+      <label>Maximum (s)<input type="number" name="max_duration" min="0.08" max="600" step="any" x-model="ace.max_duration" placeholder="600"></label>
+      <label>Tempo (BPM)<input type="number" name="bpm" min="0.08" max="300" step="any" x-model="ace.bpm" placeholder="Auto"></label>
+      <label>Key<input type="text" name="keyscale" maxlength="40" x-model="ace.keyscale" placeholder="D major"></label>
+      <label>Beats per bar<input type="number" name="timesignature" min="1" max="32" x-model="ace.timesignature" placeholder="Auto"></label>
+    </div>
+    <label x-show="ace.mode !== 'score/generate'"><input type="checkbox" x-model="ace.streaming"> Live audio preview</label>
+    <input type="hidden" name="streaming" :value="ace.streaming" :disabled="ace.mode === 'score/generate'">
+    <details>
+      <summary>Advanced settings</summary>
+      <p class="help">Leave fields blank to use Flash defaults.</p>
+      <div class="ace-grid">
+        <label>Sampler<select name="sampler" x-model="ace.sampler"><option value="">Auto</option><option value="ab3">AB3</option><option value="euler">Euler</option><option value="euler50">Euler 50</option><option value="euler16">Euler 16</option><option value="midpoint">Midpoint</option></select></label>
+        <label>Steps<input name="steps" type="number" min="1" max="100" x-model="ace.steps"></label>
+        <label>CFG scale<input name="cfg_scale" type="number" min="1" max="20" step="any" x-model="ace.cfg_scale"></label>
+        <label>Redo<select name="redo" x-model="ace.redo"><option value="">Auto</option><option>12</option><option>16</option><option>32</option></select></label>
+        <label>Score batch (bars)<select name="score_batch" x-model="ace.score_batch"><option value="">Auto</option><option>4</option><option>8</option></select></label>
+      </div>
+      <template x-for="stage in ['plan','abc','music']" :key="stage">
+        <details>
+          <summary x-text="({plan:'Planning',abc:'Notation',music:'Music'})[stage] + ' sampling'"></summary>
+          <div class="ace-grid">
+            <template x-for="field in [['temperature','Temperature',0.05,2,'any'],['top_k','Top K',1,1000,1],['top_p','Top P',0.01,1,'any'],['penalty','Penalty',1,2,'any'],['window','Window',0,100,1]]" :key="field[0]">
+              <label><span x-text="field[1]"></span><input type="number" :name="stage+'_'+field[0]" :min="field[2]" :max="field[3]" :step="field[4]" x-model="ace[stage+'_'+field[0]]"></label>
+            </template>
+          </div>
+        </details>
+      </template>
+    </details>
+  </div>
+</template>
+{{end}}

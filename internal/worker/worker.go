@@ -122,6 +122,7 @@ func submitDelay(retries int) time.Duration {
 
 // Worker is the background submitter/poller pair.
 type Worker struct {
+	Flash       *Flash
 	st          *store.Store
 	clients     map[string]*runpod.Client
 	log         *slog.Logger
@@ -221,6 +222,9 @@ func (w *Worker) Run(ctx context.Context) {
 	// Restart recovery (stage 02 §C): a crash in the non-atomic window
 	// between remote submission and durable runpod_id leaves `submitting`.
 	// Fail it as ambiguous — never resubmit and risk a duplicate bill.
+	if w.Flash != nil {
+		defer w.Flash.wg.Wait()
+	}
 	w.failAmbiguousSubmissions(ctx)
 	// Rows with a durable runpod_id resume polling; stale active rows fail.
 	w.failExpired(ctx)
@@ -323,6 +327,10 @@ func (w *Worker) failExpired(ctx context.Context) {
 		return
 	}
 	for _, j := range jobs {
+		if j.Engine == store.EngineAce {
+			w.startFlash(ctx, j, true)
+			continue
+		}
 		// Same test the poll loop uses, rather than a last-progress heuristic:
 		// with a generous queue budget, wall-clock age is now both accurate and
 		// forgiving enough to survive an ordinary restart.
@@ -344,12 +352,25 @@ func (w *Worker) submitQueued(ctx context.Context) {
 	if budget <= 0 {
 		return
 	}
-	jobs, err := w.st.DequeueQueued(budget)
+	flashBusy := false
+	for _, j := range active {
+		if j.Engine == store.EngineAce {
+			flashBusy = true
+		}
+	}
+	jobs, err := w.st.Dispatchable(budget, flashBusy)
 	if err != nil {
 		w.log.Error("worker: dequeue", "err", err)
 		return
 	}
 	for _, j := range jobs {
+		if j.Engine == store.EngineAce {
+			if !flashBusy {
+				w.startFlash(ctx, j, false)
+				flashBusy = true
+			}
+			continue
+		}
 		w.submitOne(ctx, j)
 	}
 }

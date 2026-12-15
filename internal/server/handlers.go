@@ -34,6 +34,13 @@ func (s *Server) registerFeatures(rt *router) {
 	rt.handleFunc("POST /assistant", s.handleAssistant)
 	rt.handleFunc("POST /assistant/style", s.handleStyleAssistant)
 	rt.handleFunc("POST /jobs", s.handleCreateJob)
+	rt.handleFunc("GET /songs/{id}/file/{format}", s.aceDownload)
+	if s.cfg.AceEnabled() {
+		rt.handleFunc("POST /flash/score", s.aceScore)
+		rt.handleFunc("GET /flash/active", s.aceJobs)
+		rt.handleFunc("GET /flash/jobs/{id}", s.aceJob)
+		rt.handleFunc("POST /flash/jobs/{id}", s.aceJob)
+	}
 	rt.handleFunc("GET /jobs/{id}", s.handleJobFragment)
 	rt.handleFunc("GET /audio/{id}", s.handleAudio)
 	rt.handleFunc("GET /history", s.handleHistory)
@@ -67,15 +74,29 @@ func (s *Server) handleAssistant(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	idea := strings.TrimSpace(r.FormValue("idea"))
-	if idea == "" {
-		writeAssistantError(w, http.StatusBadRequest, "empty-idea")
+	var draft *llm.Draft
+	var err error
+	switch r.FormValue("action") {
+	case "fit_cover":
+		if s.engineOf(r) == store.EngineMiniMax || r.FormValue("mode") != "cover" || r.FormValue("reference_confirmed") != "1" {
+			writeAssistantError(w, http.StatusBadRequest, "assistant-cover-reference")
+			return
+		}
+		draft, err = s.llm.FitCover(r.Context(), llm.CoverRequest{
+			Idea: idea, Lyrics: r.FormValue("lyrics"),
+			Reference: r.FormValue("reference_lyrics"), Style: r.FormValue("style"),
+		})
+	case "":
+		if idea == "" {
+			writeAssistantError(w, http.StatusBadRequest, "empty-idea")
+			return
+		}
+		// Legacy drafting keeps the selected engine's prompt and reply format.
+		draft, err = s.llm.Draft(r.Context(), idea, s.engineOf(r))
+	default:
+		writeAssistantError(w, http.StatusBadRequest, "assistant-bad-form")
 		return
 	}
-	// The engine decides which prompt is sent and which reply format is
-	// expected, so an unrecognised value falls back to the original engine
-	// rather than erroring: a stale page or an edited form should still get a
-	// usable draft, and MiniMax is what every client meant before YuE2 existed.
-	draft, err := s.llm.Draft(r.Context(), idea, s.engineOf(r))
 	if err != nil {
 		s.log.Warn("assistant", "engine", s.engineOf(r), "input_bytes", len(idea), "err", err)
 		s.assistantError(w, err)
@@ -123,6 +144,8 @@ func (s *Server) handleStyleAssistant(w http.ResponseWriter, r *http.Request) {
 func (s *Server) assistantError(w http.ResponseWriter, err error) {
 	code, key := http.StatusBadGateway, "assistant-unparseable"
 	switch {
+	case errors.Is(err, llm.ErrCoverContext):
+		code, key = http.StatusBadRequest, "assistant-cover-reference"
 	case errors.Is(err, llm.ErrInputLimit):
 		code, key = http.StatusRequestEntityTooLarge, "assistant-input-limit"
 	case errors.Is(err, llm.ErrOutputLimit):
@@ -331,6 +354,10 @@ func (s *Server) handleCreateJob(w http.ResponseWriter, r *http.Request) {
 	if !s.genAllowed(w, r, s.genLimiter, "generation") {
 		return
 	}
+	if strings.TrimSpace(r.FormValue("engine")) == store.EngineAce {
+		s.queueAce(w, r)
+		return
+	}
 	switch r.FormValue("mode") {
 	case "cover":
 		if r.FormValue("engine") != store.EngineYue2 || !s.cfg.Yue2Enabled() {
@@ -407,6 +434,9 @@ func (s *Server) jobFormOf(r *http.Request) jobForm {
 // existed.
 func (s *Server) engineOf(r *http.Request) string {
 	engine := strings.TrimSpace(r.FormValue("engine"))
+	if engine == store.EngineAce && s.cfg.AceEnabled() {
+		return engine
+	}
 	if _, ok := s.rps[engine]; !ok {
 		return store.EngineMiniMax
 	}
@@ -516,6 +546,10 @@ func (s *Server) handleEditSong(w http.ResponseWriter, r *http.Request) {
 	// Only a score-bearing song can be edited. A MiniMax song has no score, and
 	// an edit of nothing is not a request that can be honoured — saying so is
 	// better than queueing a job that would fail at the worker.
+	if src.Engine == store.EngineAce {
+		s.renderJobError(w, 400, "Open this score in the Flash editor.")
+		return
+	}
 	if strings.TrimSpace(src.ScoreABC) == "" {
 		s.renderJobError(w, http.StatusBadRequest,
 			"This song was not generated from a score, so there is nothing to edit. Generate a new version instead.")
@@ -733,6 +767,10 @@ func (s *Server) handleJobFragment(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	if j.Engine == store.EngineAce {
+		s.renderJob(w, j)
+		return
+	}
 	if j.State == store.StateSucceeded || j.State == store.StateFailed ||
 		j.State == store.StateCancelled {
 		// fetch the song for the player; without it the fragment still shows
@@ -763,8 +801,16 @@ func (s *Server) handleAudio(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	if g.AudioPath == "" {
+		http.NotFound(w, r)
+		return
+	}
 	contentType := "audio/mp4"
 	ext := ".m4a"
+	if g.Engine == store.EngineAce {
+		contentType = "audio/mpeg"
+		ext = ".mp3"
+	}
 	if strings.HasSuffix(strings.ToLower(g.AudioPath), ".wav") {
 		contentType = "audio/wav"
 		ext = ".wav"

@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"io"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -164,6 +165,49 @@ func TestLyricsLookupIsProtectedAndOptional(t *testing.T) {
 	h.ServeHTTP(r, req)
 	if r.Code != 403 {
 		t.Fatalf("cross-origin lookup: %d", r.Code)
+	}
+}
+
+type lyricsCredentialTransport struct{ t *testing.T }
+
+func (tr lyricsCredentialTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.URL.Host != "api.acoustid.org" || r.URL.Path != "/v2/lookup" {
+		tr.t.Errorf("unexpected provider request: %s", r.URL.Host)
+	}
+	return &http.Response{
+		StatusCode: http.StatusBadRequest,
+		Header:     make(http.Header),
+		Body:       io.NopCloser(strings.NewReader(`{"status":"error","error":{"code":4,"message":"test-secret fingerprint local-path"}}`)),
+	}, nil
+}
+
+func TestLyricsLookupReportsInvalidApplicationKey(t *testing.T) {
+	h, s, _, tok := newCoverEnv(t)
+	bin := t.TempDir()
+	for name, output := range map[string]string{
+		"ffprobe": `{"format":{"duration":"204","format_name":"mp3"}}`,
+		"ffmpeg":  "decoded-audio",
+		"fpcalc":  `{"fingerprint":"fixture-fingerprint"}`,
+	} {
+		if err := os.WriteFile(bin+"/"+name, []byte("#!/bin/sh\nprintf '%s' '"+output+"'\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", bin)
+	// This non-parallel test replaces the default transport so no live service
+	// is contacted; the production client still decodes and maps the error.
+	original := http.DefaultTransport
+	http.DefaultTransport = lyricsCredentialTransport{t}
+	t.Cleanup(func() { http.DefaultTransport = original })
+	s.lyrics = lyrics.New("test-secret")
+	r := uploadForm(t, h, "/lyrics/lookup", tok, url.Values{"find_lyrics": {"1"}}, []byte("audio"))
+	if r.Code != http.StatusServiceUnavailable || !strings.Contains(r.Body.String(), "AcoustID rejected its application API key") || !strings.Contains(r.Body.String(), "MM3_ACOUSTID_API_KEY") {
+		t.Fatalf("invalid key response: %d %s", r.Code, r.Body.String())
+	}
+	for _, private := range []string{"test-secret", "fingerprint", "local-path"} {
+		if strings.Contains(r.Body.String(), private) {
+			t.Errorf("provider diagnostics leaked %q", private)
+		}
 	}
 }
 

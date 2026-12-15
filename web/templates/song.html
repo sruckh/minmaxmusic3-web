@@ -15,14 +15,14 @@
           <span class="badge badge--done"><span class="dot"></span>Ready</span>
           <span>{{duration .Song.Duration}}</span>
           {{if .Song.Seed}}<span>seed {{.Song.Seed}}</span>{{end}}
-          <span>{{.Song.Engine}}</span>
+          {{if .IsAce}}<span><a href="https://acemusic.ai/" rel="noopener" target="_blank">ACE Music</a> V1 Flash · {{.Song.Mode}}</span>{{else}}<span>{{.Song.Engine}}</span>{{end}}
           <span x-data="{ formatted: '' }"
                 x-init="formatted = new Date('{{.Song.CreatedAt.Format "2006-01-02T15:04:05Z"}}').toLocaleString(undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })"
                 x-text="formatted || '{{.Song.CreatedAt.Format "Jan 2, 2006 15:04"}}'">
             {{.Song.CreatedAt.Format "Jan 2, 2006 15:04"}}
           </span>
         </div>
-        <audio controls preload="metadata" src="/audio/{{.Song.ID}}"></audio>
+        {{if or (not .IsAce) .Song.AudioPath}}<audio controls preload="metadata" src="/audio/{{.Song.ID}}"></audio>{{end}}
         {{with .Score}}{{if .Any}}
         <!-- Read out of the score the model wrote, not from a setting. These
              are the model's own choices: YuE2 has no request field for them and
@@ -34,7 +34,7 @@
           {{if .Tempo}}<span>{{.Tempo}} BPM</span>{{end}}
         </div>
         {{end}}{{end}}
-        {{if .Song.Truncated}}
+        {{if and .IsAce .Song.Truncated}}<p class="help">Stopped early · partial take</p>{{else if .Song.Truncated}}
         <!-- Only shown when true. MiniMax never reports truncation, so on a
              MiniMax song this is absent rather than a statement that the song
              is complete. -->
@@ -45,9 +45,18 @@
         </p>
         {{end}}
         <div style="display:flex;gap:.75rem;margin-top:.75rem;flex-wrap:wrap">
-          <a class="btn btn--secondary" href="/audio/{{.Song.ID}}" download>Download M4A</a>
+          {{if .IsAce}}
+          {{if .Song.AudioPath}}<a class="btn btn--secondary" href="/audio/{{.Song.ID}}" download>Download MP3</a>{{end}}
+          {{if .Song.MasterPath}}<a class="btn btn--secondary" href="/songs/{{.Song.ID}}/file/flac" download>FLAC master</a>{{end}}
+          {{if .Song.ScoreABC}}<a class="btn btn--secondary" href="/songs/{{.Song.ID}}/file/abc" download>ABC score</a>{{end}}
+          {{if and .CanEdit .Song.MetadataPath}}<a class="btn btn--ghost" href="/songs/{{.Song.ID}}/file/json" download>Metadata</a>{{end}}
+          {{else}}<a class="btn btn--secondary" href="/audio/{{.Song.ID}}" download>Download M4A</a>{{end}}
           {{if .CanEdit}}
-          <button type="button" class="btn btn--ghost" onclick="mm3EditInGenerator()">Edit in generator</button>
+          {{if or (not .IsAce) .AceEnabled}}<button type="button" class="btn btn--ghost" onclick="mm3EditInGenerator()">Edit in generator</button>{{end}}
+          {{if and .AceEnabled .Song.AudioPath}}
+          <button type="button" class="btn btn--ghost" onclick="mm3EditInGenerator('cover')">Cover with Flash</button>
+          <button type="button" class="btn btn--ghost" onclick="mm3EditInGenerator('score/transcribe')">Transcribe with Flash</button>
+          {{end}}
           <button type="button" class="btn btn--ghost btn--danger"
             hx-delete="/songs/{{.Song.ID}}?redirect=/history" hx-disabled-elt="this" hx-sync="this:drop"
             hx-confirm="Are you sure you want to delete this song?">Delete song</button>
@@ -163,7 +172,16 @@
     </section>
     {{end}}
 
-    {{if and .CanEdit .Score.Any}}
+    {{if .IsAce}}
+    {{if .Song.ScoreABC}}
+    <section class="panel ace-controls">
+      <h3>ABC score</h3>
+      <pre>{{.Song.ScoreABC}}</pre>
+      {{if and .AceEnabled .CanEdit}}<button class="btn btn--secondary" type="button" onclick="mm3EditInGenerator('score/render')">Edit and render score</button>{{end}}
+    </section>
+    {{end}}
+    {{if and .CanEdit .AceEnabled .Song.Checkpoint}}{{template "ace-retake" .}}{{end}}
+    {{else if and .CanEdit .Score.Any}}
     <!-- Edit (re-render). Only on a song that has a score — a MiniMax song has
          none, so there is nothing to re-render from.
 
@@ -278,7 +296,7 @@
 // escaped by the template and never string-interpolated into the page.
 const MM3_SONG_DRAFT = {{.Draft}};
 
-function mm3EditInGenerator() {
+function mm3EditInGenerator(mode) {
   if (mm3DraftIsDirty(mm3ReadDraft()) &&
       !confirm('The generate page already has a draft on it. Replace it with this song?')) return;
   // A fresh default draft, not a merge: the fields this song does not carry
@@ -292,6 +310,16 @@ function mm3EditInGenerator() {
   d.idea = MM3_SONG_DRAFT.idea;
   d.dur = mm3ClampDur(MM3_SONG_DRAFT.dur);
   d.seed = MM3_SONG_DRAFT.seed;
+  d.engine = MM3_SONG_DRAFT.engine;
+  if (mode || d.engine === 'ace_music_v1_flash') {
+    d.engine = 'ace_music_v1_flash';
+    d.ace.mode = mode || (MM3_SONG_DRAFT.abc ? 'score/render' : 'generate');
+    d.ace.source = MM3_SONG_DRAFT.id;
+    d.ace.sourceTitle = d.title;
+    d.ace.abc = d.ace.mode === 'score/render' ? MM3_SONG_DRAFT.abc : '';
+    d.ace.instrumental = !d.lyrics && d.ace.mode !== 'cover';
+    if (mode === 'cover' || mode === 'score/transcribe') d.seed = null;
+  }
   mm3WriteDraft(d);
   location.href = '/';
 }

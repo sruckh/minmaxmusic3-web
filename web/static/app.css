@@ -222,6 +222,9 @@
   .block {
     display: block;
   }
+  .contents {
+    display: contents;
+  }
   .hidden {
     display: none;
   }
@@ -230,6 +233,9 @@
   }
   .table {
     display: table;
+  }
+  .grow {
+    flex-grow: 1;
   }
   .transform {
     transform: var(--tw-rotate-x,) var(--tw-rotate-y,) var(--tw-rotate-z,) var(--tw-skew-x,) var(--tw-skew-y,);
@@ -265,11 +271,78 @@
     --tw-blur: blur(8px);
     filter: var(--tw-blur,) var(--tw-brightness,) var(--tw-contrast,) var(--tw-grayscale,) var(--tw-hue-rotate,) var(--tw-invert,) var(--tw-saturate,) var(--tw-sepia,) var(--tw-drop-shadow,);
   }
+  .filter {
+    filter: var(--tw-blur,) var(--tw-brightness,) var(--tw-contrast,) var(--tw-grayscale,) var(--tw-hue-rotate,) var(--tw-invert,) var(--tw-saturate,) var(--tw-sepia,) var(--tw-drop-shadow,);
+  }
   .transition {
     transition-property: color, background-color, border-color, outline-color, text-decoration-color, fill, stroke, --tw-gradient-from, --tw-gradient-via, --tw-gradient-to, opacity, box-shadow, transform, translate, scale, rotate, filter, -webkit-backdrop-filter, backdrop-filter, display, content-visibility, overlay, pointer-events;
     transition-timing-function: var(--tw-ease, var(--default-transition-timing-function));
     transition-duration: var(--tw-duration, var(--default-transition-duration));
   }
+  .\[ar\:Artist\] {
+    ar: Artist;
+  }
+  .\[ti\:Song\] {
+    ti: Song;
+  }
+}
+.ace-controls {
+  min-width: 0;
+  margin-block: 1rem;
+}
+.ace-controls :is(summary, label) {
+  color: var(--text-secondary);
+  font-size: .9rem;
+  font-weight: 500;
+}
+.ace-controls summary {
+  cursor: pointer;
+  padding-block: .65rem;
+}
+.ace-controls details {
+  border-top: 1px solid var(--border);
+  margin-top: .75rem;
+}
+.ace-controls :is(input:not([type=checkbox]), select, textarea, progress) {
+  width: 100%;
+  min-width: 0;
+  margin-top: .35rem;
+}
+.ace-controls input[type=checkbox] {
+  width: auto;
+  margin-right: .4rem;
+  accent-color: var(--green);
+}
+.ace-controls textarea, .ace-controls pre {
+  font: .875rem/1.55 var(--font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 22rem;
+  overflow: auto;
+}
+.ace-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem),1fr));
+  gap: .875rem;
+  margin-block: 1rem;
+}
+.ace-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .75rem;
+  align-items: center;
+  margin-block: .75rem;
+  overflow-wrap: anywhere;
+}
+.ace-actions .btn, .ace-controls > .btn {
+  width: auto;
+}
+.ace-actions a {
+  text-decoration: underline;
+  text-underline-offset: .2em;
+}
+.ace-controls progress {
+  accent-color: var(--green);
 }
 :root {
   --ink: #000000;

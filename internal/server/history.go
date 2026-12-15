@@ -138,7 +138,7 @@ func (s *Server) handleHistory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.execute(w, "history.html", s.pageData(r, map[string]any{
-		"Page": "history", "Personal": personal, "Public": public,
+		"Page": "history", "Personal": personal, "Public": public, "AceEnabled": s.cfg.AceEnabled(),
 	}))
 }
 
@@ -192,12 +192,12 @@ func (s *Server) handleSongDetail(w http.ResponseWriter, r *http.Request) {
 	if g.ScoreABC != "" {
 		data["Score"] = scoreMetaOf(g.ScoreABC)
 	}
+	data["IsAce"] = g.Engine == store.EngineAce
+	data["AceEnabled"] = s.cfg.AceEnabled() && s.caller(r).UserID == g.UserID
 	if canEdit {
 		data["Draft"] = songDraft(g)
 	}
-	// Cover is YuE2's mode alone, and only the engine actually being offered can
-	// use it. Offering the panel under MiniMax would present a control that
-	// fails at the endpoint, which is the shape this project keeps rejecting.
+	// The inline cover panel speaks YuE2. Flash reuses the Generate workspace.
 	data["CanCover"] = g.Engine == store.EngineYue2 && s.cfg.Yue2Enabled()
 	s.execute(w, "song.html", s.pageData(r, data))
 }
@@ -207,6 +207,7 @@ func (s *Server) handleSongDetail(w http.ResponseWriter, r *http.Request) {
 // rendered only for them; the template emits it as JSON.
 func songDraft(g *store.Song) map[string]any {
 	return map[string]any{
+		"engine": g.Engine, "abc": g.ScoreABC, "id": g.ID,
 		"title":   g.Title,
 		"lyrics":  g.Lyrics,
 		"caption": g.Caption,
@@ -296,9 +297,12 @@ func (s *Server) handleDeleteSong(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	if g.AudioPath != "" {
-		if err := os.Remove(g.AudioPath); err != nil && !os.IsNotExist(err) {
-			s.log.Warn("delete audio file", "path", g.AudioPath, "err", err)
+	for _, path := range []string{g.AudioPath, g.MasterPath, g.MetadataPath} {
+		if path == "" {
+			continue
+		}
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			s.log.Warn("delete song file", "path", path, "err", err)
 		}
 	}
 	answerDelete(w, r)

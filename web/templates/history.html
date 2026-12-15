@@ -12,6 +12,7 @@
       </div>
     </div>
 
+    {{if .AceEnabled}}{{template "ace-jobs"}}{{end}}
     <section class="library-section">
       <h2 class="library-heading" id="my-songs">{{.Personal.Heading}}</h2>
       <p class="library-note">Your private music generations and creations.</p>

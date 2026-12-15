@@ -1,0 +1,69 @@
+{{if or .Yue2Enabled .AceEnabled}}
+<div x-show="isRecording" x-cloak>
+  <div class="field-group" x-show="!isAce || !ace.source">
+    <label for="source-upload" class="field-label">Reference recording</label>
+    <input id="source-upload" x-ref="sourceUpload" type="file" name="source_upload" accept="audio/*" class="input"
+      :required="needsUpload" :disabled="!needsUpload" @change="recordingChanged($event.target.files[0])" aria-describedby="recording-help">
+    <p class="help" id="recording-help">Audio, up to 64 MB.</p>
+  </div>
+  <div x-show="isCover && !hideWords">
+  <fieldset class="field-group" style="border:0; padding:0;">
+    <legend class="field-label">Lyrics</legend>
+    <div style="display:flex; gap:12px; flex-wrap:wrap; margin-top:8px;">
+      <label><input type="radio" name="cover_lyrics_choice" x-model="coverLyricsMode" value="write" @change="fitPreview = null; error = ''; fitMessage = ''" style="width:auto;"> Write new lyrics</label>
+      <label><input type="radio" name="cover_lyrics_choice" x-model="coverLyricsMode" value="own" @change="fitPreview = null; error = ''; fitMessage = ''" style="width:auto;"> Use my lyrics</label>
+      <label><input type="radio" name="cover_lyrics_choice" x-model="coverLyricsMode" value="original" @change="fitPreview = null; error = ''; fitMessage = ''" style="width:auto;"> Keep original</label>
+    </div>
+  </fieldset>
+  <div class="field-group">
+    <div x-show="!referenceConfirmed" style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+      <button type="button" style="width:auto;" class="btn btn--secondary" @click="findCoverReference()" :disabled="!sourceFile || lookingUp || !lookupAvailable">
+        <span x-text="lookingUp ? 'Finding lyrics…' : 'Find original lyrics'">Find original lyrics</span>
+      </button>
+      <button type="button" style="width:auto;" class="btn btn--ghost" @click="manualReference = true; $nextTick(() => $refs.referenceDetails.open = true)">Paste instead</button>
+      <button type="button" style="width:auto;" class="btn btn--ghost" x-show="lookingUp" @click="cancelLyricsLookup()">Cancel</button>
+    </div>
+    <p class="help" x-show="!referenceConfirmed && !lookupMessage && coverLyricsMode === 'write'">Find or paste the original words to guide the new draft.</p>
+    <p class="help" x-show="!referenceConfirmed && !lookupAvailable">Lookup unavailable. Paste the original words, or use your own lyrics.</p>
+    <p class="help" role="status" aria-live="polite" x-show="!referenceConfirmed && lookupMessage" x-text="lookupMessage"></p>
+    <div x-show="lyricCandidates.length && !referenceConfirmed" style="margin-top:8px;">
+      <label for="lyrics-match" class="field-label">Is this your song?</label>
+      <select id="lyrics-match" class="input" x-model="lyricChoice" @change="lyricsMatchChanged()">
+        <template x-for="(match, i) in lyricCandidates" :key="i"><option :value="String(i)" x-text="matchLabel(match)"></option></template>
+      </select>
+      <p class="help" style="white-space:pre-line; max-height:6em; overflow:auto;" x-text="selectedLyrics() ? selectedLyrics().split('\n').slice(0, 3).join('\n') : 'No lyrics for this match. Try another or paste the original words.'"></p>
+      <button type="button" style="width:auto;" class="btn btn--secondary" @click="useAsReference()" :disabled="!selectedLyrics()">Use this song</button>
+    </div>
+    <div x-show="referenceConfirmed" style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+      <span class="help" x-text="referenceLabel || 'Original lyrics ready'"></span>
+      <button type="button" style="width:auto;" class="btn btn--ghost btn--sm" @click="referenceConfirmed = false; fitPreview = null">Change</button>
+    </div>
+    <details x-ref="referenceDetails" x-show="referenceLyrics || manualReference" style="margin-top:8px;">
+      <summary>Review original lyrics</summary>
+      <label for="cover-reference" class="field-label" style="display:block; margin-top:8px;">Original words</label>
+      <textarea id="cover-reference" class="input-lyrics" rows="5" x-model="referenceLyrics"
+        @input="referenceConfirmed = false; fitPreview = null" placeholder="Paste the original words, keeping the line breaks."></textarea>
+      <button type="button" style="width:auto;" class="btn btn--secondary" x-show="!referenceConfirmed" @click="confirmManualReference()" :disabled="!referenceLyrics.trim()">Use these words</button>
+    </details>
+  </div>
+  <div class="field-group" x-show="coverLyricsMode === 'write'">
+    <label for="cover-idea" class="field-label">What should the new lyrics be about?</label>
+    <textarea id="cover-idea" class="input" rows="2" style="width:100%;" x-model="idea" placeholder="A hopeful song about starting over"></textarea>
+    <button type="button" class="btn btn--secondary" style="width:auto; margin-top:8px;" @click="fitLyrics()" :disabled="thinking || !referenceConfirmed || !idea.trim() || fitBytes > assistantLimit">
+      <span x-text="fitting ? 'Drafting…' : 'Draft lyrics'">Draft lyrics</span>
+    </button>
+  </div>
+  <div x-show="coverLyricsMode === 'original'" style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:16px;">
+    <button type="button" style="width:auto;" class="btn btn--secondary" @click="useOriginalLyrics()" :disabled="!referenceConfirmed">Use original lyrics</button>
+    <button type="button" style="width:auto;" class="btn btn--ghost" x-show="!isAce" @click="lyrics = ''; fitPreview = null; fitMessage = 'The recording will be transcribed when you generate.'">Transcribe recording instead</button>
+  </div>
+  <p class="help" role="alert" x-show="error" x-text="error"></p>
+  <p class="help" role="status" aria-live="polite" x-show="fitMessage" x-text="fitMessage"></p>
+  <p class="help" role="alert" x-show="fitBytes > assistantLimit">The combined text is too long. Shorten the lyrics, idea or reference.</p>
+  <details style="margin-bottom:16px;">
+    <summary>Details</summary>
+    <p class="help">Drafting uses the original words as a phrasing guide, not measured beats. Listen to the generated cover to check the result. Lookup sends a fingerprint, not your audio, to public music services. Original words and proposals are not saved in browser drafts.</p>
+  </details>
+  </div>
+</div>
+{{end}}

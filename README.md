@@ -35,16 +35,15 @@
 
 **minmaxmusic3-web** is a self-hosted web application for generating music from text. Users can describe a sound, draft structured lyrics, set style parameters, and generate high-quality audio files.
 
-It drives **two inference engines**, and the model is a property of each song rather than of the deployment:
+It supports **three inference engines**, and the model is a property of each song rather than of the deployment:
 
 | Engine | Modes | What it is |
 |---|---|---|
 | **MiniMax Music 3** | create | Sings tagged lyrics at a length you choose, from a structured style caption. |
 | **YuE2** | create, cover, edit | Plans the song as an ABC score first, then realizes it as audio — so the score can be re-rendered with a different arrangement or tempo, and an existing recording can be re-styled. Which of these to use depends on what should survive; see [Reworking a Song](#-reworking-a-song--which-tool-to-use). |
+| **[ACE Music](https://acemusic.ai/) V1 Flash** | create, cover, transcribe, compose, render, variations, retake | Live stereo preview, editable ABC, MP3 and lossless FLAC. |
 
-The engine is chosen on the generate form and recorded with the job. It decides what the rest of the form offers, because the two do not accept the same section tags, the same parameters, or the same shape of style. Each engine also has **its own AI assistant**: the prompts ask for different documents — a JSON block for MiniMax, labelled plain text for YuE2 — and the reply is parsed by the engine that produced it.
-
-YuE2 is **offered only when its endpoint is configured**. With `YUE2_RUNPOD_ENDPOINT` unset, the selector shows MiniMax alone and the rest of the application is unchanged.
+Choose a model on Generate. The app records that choice with each job and adjusts the available controls, section tags and assistant prompts. YuE2 and Flash are independently optional. Without either configuration the selector shows MiniMax alone.
 
 The application is **multi-user and closed by default**: every route except sign-in, registration, the signed-cover route, and the health check requires an approved account, and every song is private to the account that generated it until its owner explicitly shares it. See [Authentication & Administration](#authentication--administration) before deploying — an instance with no administrator credentials configured starts and reports healthy, but nobody can ever be approved.
 
@@ -53,15 +52,27 @@ The application is **multi-user and closed by default**: every route except sign
 ## Features
 
 ### 🎵 Text-to-Song Music Generation
-- Generate full-length music tracks (up to 300 seconds) from text lyrics and style captions.
-- Outputs high-quality **stereo M4A (192 kbps AAC)** audio files.
+- Generate tracks from lyrics and style captions. MiniMax supports up to 300 seconds, YuE2 chooses its length, and Flash supports up to 600 seconds.
+- MiniMax and YuE2 use stereo M4A (192 kbps AAC). Flash preserves native MP3 and FLAC files.
 
-### 🎛 Two Engines, Chosen Per Song
+### 🎛 Three Engines, Chosen Per Song
+- **ACE Music V1 Flash** — choose a task, then configure duration, BPM, key, beats per bar, seed and optional per-stage sampling. Leave optional fields blank for worker defaults.
 - **MiniMax Music 3** — tagged lyrics and a structured style caption, at a length you pick.
 - **YuE2** — style and lyrics in, with the model planning an ABC score before any audio. It sets its own length, so the duration control is not offered.
 - The engine is the **first choice on the form**, because it governs everything below it: the section-tag vocabulary, the shape of the style field, and which configuration options appear. MiniMax's tags include `Post-Chorus` and `Solo`; YuE2's prompt names a narrower set that includes `Interlude`. Showing one list for both would teach a model tags it has no concept of.
 - An **Instrumental** toggle replaces inferring it from an empty lyric box — an empty box cannot distinguish "no words" from "not typed yet", and the worker treats those differently.
 - A song **records which engine made it**, and the History list shows it.
+
+### ACE Music V1 Flash
+
+- **New song** accepts 4,096 characters of style and lyrics combined. Empty lyrics mean instrumental. Explicitly choosing Instrumental preserves the hidden lyric draft without sending it for generation.
+- **Cover** or **Transcribe** a recording (up to 64 MiB, 0.08–600 seconds) from upload or your own History. Preserve melody with or without chords. Flash extracts music, not words: supply reviewed lyrics or explicitly choose Instrumental for a cover.
+- **Compose score only** creates notation. Use **Edit and render score** in History to change ABC, preview key or tempo edits and validate complete bars. Compare any trimmed result before accepting it. Validation contacts the worker and can wake a billable GPU; editing locally does not.
+- **Variations** creates 2–8 separate takes sequentially. Finished children remain in History if a batch stops early. Continuing a batch can generate more billable takes.
+- **Listen live** joins the current audio preview. A slow listener may skip ahead. Leaving the page does not stop generation. Reopen Generate or History to check progress. Pause saves a checkpoint; Resume continues it. Stop keeps available partial work; Cancel abandons it. During publication, wait for the result. After a disconnect, check status rather than submitting another song.
+- **Regenerate ending** branches from a compatible checkpoint at a time in seconds or an exact ABC prefix. Checkpoints normally expire after seven days; downloaded audio and scores remain available. An edited score can be rendered as a new take without a checkpoint.
+
+The [Flash worker](https://github.com/sruckh/AceMusicV1Flash) uses **RunPod Load Balancing**, not the queue API. The Go server needs outbound HTTPS and WebSocket access to the endpoint and HTTPS access to signed Backblaze B2 objects. The browser uses only authenticated app requests for generation. Set `MM3_PUBLIC_URL` to the external HTTPS origin and add its exact hostname to the worker’s `SOURCE_HOSTS` for recordings. The signed route must be reachable on port 443 without redirects. Check proxy upload limits, storage for masters, and [model attribution and hosting terms](https://github.com/sruckh/AceMusicV1Flash/blob/main/THIRD_PARTY_NOTICES.md) before enabling access.
 
 ### ✂️ Edit — Re-render a Song From Its Score *(YuE2)*
 - A YuE2 song carries the score the model planned. Editing re-renders from that score with a new arrangement, tempo or words.
@@ -72,9 +83,11 @@ The application is **multi-user and closed by default**: every route except sign
 
 ### 🎨 Cover — Re-style a Recording *(YuE2)*
 - **Start on Generate:** select YuE2 → **Cover a recording**, upload audio under 64 MB, describe the new style and press **Generate cover**. No existing History song is required. The History Cover panel still accepts the song itself, an upload, or a pasted URL. All sources become a URL the worker can fetch.
-- **Optional lyrics lookup:** check **Find lyrics for this recording** before generating. Local Chromaprint identifies the audio, AcoustID returns recording matches, MusicBrainz supplies metadata, and LRCLIB returns editable lyrics. A clear match fills only an empty lyrics box; ambiguous matches require selection, and replacing typed words requires confirmation. If lookup finds nothing or fails, manual lyrics and transcription remain available.
+- **Cover lyrics, in one place:** after uploading the recording, pick **Write new lyrics**, **Use my lyrics** or **Keep original**. **Find original lyrics** identifies the recording (Chromaprint → AcoustID → MusicBrainz → LRCLIB); confirm the match with **Use this song**, or choose **Paste instead**. Lookup never fills your lyrics on its own. If lookup finds nothing or fails, pasted lyrics and transcription still work.
 - Lookup sends a fingerprint/duration and recording metadata, **not audio**, to those services. Its temporary upload is deleted after lookup; generating uploads the recording again through the existing signed-source flow. Only text/settings survive navigation: reselect the recording after restoring a draft.
-- Lookup needs an application key registered at [AcoustID](https://acoustid.org/new-application), stored as `MM3_ACOUSTID_API_KEY` in the existing root Infisical folder/environment. The image includes `fpcalc`, FFmpeg and ffprobe; local development must provide them too. Missing key/tools disables lookup, not covers. These public services are used non-commercially; respect their terms before commercial use. Requests are capped at 20/day/account, AcoustID at 3/sec and MusicBrainz at 1/sec. Fingerprinting identifies near-identical recordings, not arbitrary performances of the same song.
+- Lookup needs an application key registered at [AcoustID](https://acoustid.org/new-application), stored as `MM3_ACOUSTID_API_KEY` in the existing root Infisical folder/environment. The image includes `fpcalc`, FFmpeg and ffprobe; local development must provide them too. Missing key/tools disables lookup, not covers. Use the **application/client key**, not the personal user key used for submitting fingerprints. If AcoustID rejects it (provider code 4), lookup reports a configuration error: replace the secret in Infisical and restart the app; `acoustid_key=true` at startup proves presence, not validity. These public services are used non-commercially; respect their terms before commercial use. Requests are capped at 20/day/account, AcoustID at 3/sec and MusicBrainz at 1/sec. Fingerprinting identifies near-identical recordings, not arbitrary performances of the same song.
+- **Drafting:** *Write new lyrics* takes a topic and **Draft lyrics**; *Use my lyrics* offers **Adjust phrasing** for words you typed. The proposal appears in place of the lyrics box: **Use draft** replaces only the lyrics (never style or settings); **Keep mine** discards it. Changing the recording, reference, choice or text invalidates a pending proposal. The combined text limit is 32 KiB, never silently clipped. Original words and proposals are not saved in browser drafts.
+- Fitting is a **text-only phrasing approximation**: it uses reference line lengths, approximate syllables/stresses and known section order, not audio, a score or measured beats. Unlabelled structure remains uncertain. It cannot guarantee exact sung words; review and listen. AcoustID identifies recordings and does not align replacement lyrics. No new inference parameter or paid GPU step is added.
 - YuE2 transcribes the melody and the lyrics, then generates a new version. Supplying your own lyrics is **optional** and takes precedence over the transcription.
 - **A cover keeps the recording's melody, tempo and key.** The worker locks generation to the transcribed melody (`cot="melody"`), so a tempo or key written into the style text is ignored — a 77 BPM ballad covered as "112 BPM synth-pop" is still 77 BPM.
 - **Style strength decides how far the sound moves.** It is sent as YuE2's `cfg_scale`, as one of three presets, because the usable range is narrow and was found by listening:
@@ -102,18 +115,19 @@ A song page offers three ways to derive a new song from an existing one. They ke
   - **YuE2** — `shared/llm-assistant-system-prompt-yue2.md`, answered as labelled plain text (`STYLE:` / `LYRICS:` / `COT:` / `NOTES:`), parsed by `llm.ParseYue2Draft`. Its `NOTES` are shown to the user as the assumptions behind the draft.
 - **Thinking disabled by default**: Sends `thinking: {"type": "disabled"}` and `reasoning_effort: "none"` so reasoning models (e.g. `deepseek-v4-flash`) skip internal thinking delays — without these they can take well over a minute to reply. One 90-second deadline covers the whole request, including its one network retry. The app allows 100 seconds for writes so a readable timeout error can reach the browser.
 - **Full-song context:** accepts up to **32 KiB of UTF-8 text**, not the former 4,000-byte clipped prefix. Overlong input is refused with a clear error; it is never shortened before being sent. The form shows its byte count. Replies request up to **16,000 tokens**; provider cutoff/refusal signals and malformed responses have distinct messages, with text preserved on failure.
-- **Chat model routing:** both song-engine assistants use the configured `LLM_MODEL_ID`; engine selection changes the prompt/parser, not the chat model. Configure the gateway alias to a warm chat model and exclude cold-start RunPod chat backends. RunPod music inference remains separate and asynchronous.
+- **Chat model routing:** all song-engine assistants use the configured `LLM_MODEL_ID`; engine selection changes the prompt/parser, not the chat model. Configure the gateway alias to a warm chat model and exclude cold-start RunPod chat backends. RunPod music inference remains separate and asynchronous.
 - **Text-only assistant calls:** draft and style requests use streaming chat responses, folded server-side before returning the result. OmniRoute skips its automatic memory/skill tool injection for streaming requests; non-streaming calls can divert songwriting requests into unrelated media tools and produce unusable drafts.
 - **Proxy prerequisite for longer calls:** in Nginx Proxy Manager, edit **only this app's Proxy Host → Advanced** and set `proxy_read_timeout 110s;`. If a timeout directive already exists there, replace it rather than adding a duplicate. Save through NPM so it validates/regenerates its configuration; do not edit generated files or change other hosts. This is an operator setting, not applied by the app. Provider context/output limits still apply independently.
 - **Resilient parsing**: both parsers strip `<think>`/`<reasoning>` blocks and fold server-sent-event replies into a single message. The JSON parser then accepts closed code fences, unclosed code fences, or a raw object anywhere in the reply; the labelled parser slices between its labels, tolerates fences the prompt forbids, and normalises an unusable `COT` rather than discarding the whole draft.
-- **Style editor (`POST /assistant/style`).** A **✨ Rewrite with AI** link sits under every style box: the generate form (both engines; a MiniMax song is reworked there through *Edit in generator*) and the Edit and Cover panels on a YuE2 song. The user describes a change ("more dreamy, add strings"). The current style, that change and the song's lyrics (context only) go to the engine's style editor. The rewritten style replaces the box, **Undo** restores the old text, and nothing is submitted.
+- **Style editor (`POST /assistant/style`).** A **✨ Rewrite with AI** link sits under every style box: the generate form (all engines; a MiniMax song is reworked there through *Edit in generator*) and the Edit and Cover panels on a YuE2 song. The user describes a change ("more dreamy, add strings"). The current style, that change and the song's lyrics (context only) go to the engine's style editor. The rewritten style replaces the box, **Undo** restores the old text, and nothing is submitted.
   - **YuE2** — `shared/llm-style-editor-prompt-yue2.md`, one comma-separated line, checked by `llm.ParseYue2Style`.
   - **MiniMax** — `shared/llm-style-editor-prompt.md`, the three-heading caption (Global Metadata, Vocal Details, Arrangement), checked by `llm.ParseMiniMaxStyle`. A reply without all three headings is refused rather than put in the box.
-  - Both editors keep the singer they are given. Choosing a voice belongs to creating a song, not to editing its style.
+  - **Flash** — a single musical caption, parsed with the one-line style parser. Drafts use JSON with `input` and `instructions`.
+  - The MiniMax and YuE2 editors keep the singer they are given. Choosing a voice belongs to creating a song, not to editing its style.
   - It spends the same daily allowance as the song assistant, because it is the same model.
 
 ### ⚡ RunPod Serverless GPU Inference
-- Asynchronous worker queue, **one client per configured engine**: [sruckh/minmaxmusic3-serverless](https://github.com/sruckh/minmaxmusic3-serverless) for MiniMax and [sruckh/Yue2-runpod](https://github.com/sruckh/Yue2-runpod) for YuE2. Both endpoints run under one RunPod account and share its API key.
+- Flash uses a dedicated direct connection within the app’s concurrency cap. The two queue clients are: [sruckh/minmaxmusic3-serverless](https://github.com/sruckh/minmaxmusic3-serverless) for MiniMax and [sruckh/Yue2-runpod](https://github.com/sruckh/Yue2-runpod) for YuE2. Both endpoints run under one RunPod account and share its API key.
 - Handles job queueing, polling, and audio file downloading with automatic error handling.
 - **Per-mode time budgets.** A YuE2 cover transcribes the recording with two model families before it generates anything, so it gets a far longer leash than a create — a single flat budget would kill it mid-transcription and report a timeout for work that was progressing normally.
 - **A completed generation is not discarded over a transient failure.** Artifact downloads retry with backoff, and a storage error leaves the job alive for the next poll instead of failing it.
@@ -351,13 +365,13 @@ Two things an operator should know:
 
 ---
 
-## Upgrading to two engines
+## Adding optional engines
 
 Also automatic, and also additive. The engine and mode columns arrive with defaults that state what the existing rows already mean — every job recorded before them was a MiniMax create, because that was the only engine and the only mode. No backfill, and nothing to re-run.
 
-Adding a second engine does not change the first. With `YUE2_RUNPOD_ENDPOINT` unset the selector shows MiniMax alone; with it set, a YuE2 song is a new row and the MiniMax library is untouched.
+Adding YuE2 or Flash does not rewrite existing songs. For Flash, provide all three `ACE_MUSIC_*` secrets below through the existing Infisical environment and restart the updated application. Do not use the queue endpoint URL or the shared MiniMax key as a fallback.
 
-Both endpoints run under one RunPod account, and **the existing `RUNPOD_API_KEY` covers both** — there is nothing extra to configure beyond adding the endpoint URL. `YUE2_RUNPOD_API_KEY` exists only as an escape hatch: RunPod can scope a key to named endpoints, so if yours ever cannot reach YuE2 it answers `403` for that endpoint alone while continuing to work for MiniMax, and a key set here takes precedence.
+The two queue endpoints run under one RunPod account, and **the existing `RUNPOD_API_KEY` covers both** — there is nothing extra to configure beyond adding the endpoint URL. `YUE2_RUNPOD_API_KEY` exists only as an escape hatch: RunPod can scope a key to named endpoints, so if yours ever cannot reach YuE2 it answers `403` for that endpoint alone while continuing to work for MiniMax, and a key set here takes precedence.
 
 ---
 
@@ -379,7 +393,7 @@ Access is enforced by one middleware wrapping the entire mux: anything not liste
 | `GET /` | `GET` | Authenticated | Web console homepage with engine selector, generation form &amp; assistant panel. |
 | `POST /assistant` | `POST` | Authenticated | AI assistant proxy, using the selected engine's prompt and reply format. |
 | `POST /assistant/style` | `POST` | Authenticated | Style editor: rewrites only the style for the chosen engine, returning `{"style": …}`. |
-| `POST /jobs` | `POST` | Authenticated | Queue a create job (default), or a standalone `mode=cover` job when `engine=yue2` is available. Cover requires one multipart `source_upload` and a style; optional lyrics/title/seed and `style_strength` (balanced default). No library song ID required. |
+| `POST /jobs` | `POST` | Authenticated | Use `engine=ace_music_v1_flash` and the Flash operation as `mode`, or queue a create job (default) or a standalone `mode=cover` job when `engine=yue2` is available. Cover requires one multipart `source_upload` and a style; optional lyrics/title/seed and `style_strength` (balanced default). No library song ID required. |
 | `POST /lyrics/lookup` | `POST` | Authenticated | Opt-in lookup with multipart `source_upload` and `find_lyrics=1`. Returns candidate recording metadata and editable lyrics, never a GPU job. Rate limited to 20/day/account. |
 | `GET /jobs/{id}` | `GET` | Owner / Admin | htmx polling endpoint returning job status or player HTML. |
 | `GET /history` | `GET` | Authenticated | Partitioned library: *My Songs* and *Community Songs*, each paged independently (`?mine=`, `?public=`). |
@@ -391,7 +405,11 @@ Access is enforced by one middleware wrapping the entire mux: anything not liste
 | `POST /songs/{id}/toggle-public` | `POST` | Owner / Admin | Set sharing explicitly — send `public=1` or `public=0`. Not a blind flip. |
 | `POST /songs/{id}/title` | `POST` | Owner / Admin | Update song title from the library. |
 | `DELETE /songs/{id}` | `DELETE` | Owner / Admin | Delete song, purge records and audio. Successful htmx list deletion refreshes both partitions to remove duplicate shared-song rows. Missing/forbidden IDs remain identical `404`s; htmx redirects to History so stale pages recover. |
-| `GET /audio/{id}` | `GET` | Owner / Shared / Admin | Stream generated audio in the browser — M4A, with legacy `.wav` files passed through as-is. |
+| `GET /audio/{id}` | `GET` | Owner / Shared / Admin | Play M4A, Flash MP3 or legacy WAV. Score-only entries have no audio route. |
+| `/flash/score` | `POST` | Authenticated | Preview notation edits or validate with Flash. |
+| `/flash/active` | `GET` | Owner | Retrieve active and recoverable Flash jobs. |
+| `/flash/jobs/{id}` | `GET`, `POST` | Owner | Progress, optional preview frames and take controls. |
+| `/songs/{id}/file/{format}` | `GET` | Owner / Shared / Admin | Download `flac` or `abc`; `json` metadata is restricted to owner/admin. |
 | `GET /admin` | `GET` | Admin | User administration dashboard with pending-request badge. |
 | `POST /admin/users/{id}/approve` | `POST` | Admin | Approve an account. |
 | `POST /admin/users/{id}/disable` | `POST` | Admin | Disable an account and revoke its sessions. |
@@ -421,7 +439,10 @@ Values marked *(Infisical)* have no default. They are stored in the Infisical pr
 | `LLM_REASONING_EFFORT` | `none` | LLM reasoning effort (`none`, `low`, `medium`, `high`). |
 | `RUNPOD_ENDPOINT` | *(Infisical)* | MiniMax RunPod serverless endpoint URL. |
 | `RUNPOD_API_KEY` | *(Infisical)* | RunPod authorization key. Both endpoints run under one RunPod account, so this one key covers both. |
-| `YUE2_RUNPOD_ENDPOINT` | *(Infisical)* | YuE2 RunPod serverless endpoint URL. **Unset, the engine is simply not offered** — the selector shows MiniMax alone and nothing else changes. |
+| `ACE_MUSIC_RUNPOD_ENDPOINT` | *(Infisical)* | Flash load balancer endpoint **ID**, not a URL. |
+| `ACE_MUSIC_RUNPOD_API` | *(Infisical)* | RunPod bearer key for Flash. |
+| `ACE_MUSIC_API_KEY` | *(Infisical)* | Must match the worker’s `ACE_API_KEY` (at least 32 characters). |
+| `YUE2_RUNPOD_ENDPOINT` | *(Infisical)* | YuE2 RunPod serverless endpoint URL. Unset hides YuE2. |
 | `YUE2_RUNPOD_API_KEY` | *(Infisical)* | Optional, and normally unnecessary — `RUNPOD_API_KEY` covers both endpoints. Set it only if your key is scoped to named endpoints and cannot reach YuE2; that shows up as a `403` for the YuE2 endpoint alone. Set, it takes precedence. |
 | `MM3_ACOUSTID_API_KEY` | *(Infisical, optional)* | Registered AcoustID application key for non-commercial, opt-in lyrics lookup. Missing key disables lookup only; never exposed to browsers/logs. |
 | `ADMIN_USER` | *(Infisical)* | **Required.** Static administrator login name. Blank disables administrator sign-in — see [Authentication & Administration](#authentication--administration). |

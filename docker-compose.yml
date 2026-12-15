@@ -96,7 +96,10 @@ services:
       # only via infisical run, and the full set is:
       #
       #   LLM_BASE_URL, LLM_API_KEY, LLM_MODEL_ID   — assistant
-      #   RUNPOD_ENDPOINT, RUNPOD_API_KEY           — inference
+      #   RUNPOD_ENDPOINT, RUNPOD_API_KEY           — MiniMax inference
+      #   YUE2_RUNPOD_ENDPOINT, YUE2_RUNPOD_API_KEY — optional YuE2
+      #   ACE_MUSIC_RUNPOD_ENDPOINT (ID), ACE_MUSIC_RUNPOD_API,
+      #   ACE_MUSIC_API_KEY                         — optional Flash (all three)
       #   MM3_ACOUSTID_API_KEY                     — optional lyrics lookup
       #   ADMIN_USER, ADMIN_PASSWORD                — administrator sign-in
       #   MM3_LS_BUCKET, MM3_LS_ENDPOINT, MM3_LS_REGION,

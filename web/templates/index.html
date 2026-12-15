@@ -5,13 +5,13 @@
 <!-- Both engines' tag lists, so switching engine re-renders the row without a
      round trip. Declared before the component so it is defined by the time
      Alpine walks the tree. -->
-<script>window.MM3_TAGS = {{.TagsJSON}}; window.MM3_YUE2_ENABLED = {{.Yue2Enabled}}; window.MM3_LYRICS_ENABLED = {{.LyricsEnabled}}; window.MM3_ASSISTANT_MAX_BYTES = {{.AssistantMaxInputBytes}};</script>
+<script>window.MM3_ACE_ENABLED = {{.AceEnabled}}; window.MM3_TAGS = {{.TagsJSON}}; window.MM3_YUE2_ENABLED = {{.Yue2Enabled}}; window.MM3_LYRICS_ENABLED = {{.LyricsEnabled}}; window.MM3_ASSISTANT_MAX_BYTES = {{.AssistantMaxInputBytes}};</script>
 <script src="/static/lyrics.js"></script>
 <div class="shell" x-data="mm3Page()">
   {{template "nav" .}}
 
   <!-- Generation Form & Vertical Stack Accordion Layout -->
-  <form id="gen" hx-post="/jobs" hx-target="#job" hx-swap="innerHTML" hx-encoding="multipart/form-data">
+  <form id="gen" hx-post="/jobs" hx-sync="this:drop" hx-target="#job" hx-swap="innerHTML" hx-encoding="multipart/form-data">
     <main class="vertical-stack">
 
       <!-- SECTION 1: ENGINE. First, because it decides what the rest of the
@@ -31,8 +31,9 @@
             <select id="engine" name="engine" x-model="engine" class="input">
               <option value="minimax">MiniMax Music 3</option>
               {{if .Yue2Enabled}}<option value="yue2">YuE2</option>{{end}}
+              {{if .AceEnabled}}<option value="ace_music_v1_flash">ACE Music V1 Flash</option>{{end}}
             </select>
-            <p class="help" x-show="engine !== 'yue2'">
+            <p class="help" x-show="engine === 'minimax'">
               Sings your tagged lyrics at a length you choose. The style caption is a
               structured description — metadata, vocal character, arrangement.
             </p>
@@ -42,6 +43,7 @@
               narrower set.
             </p>
             {{template "cover-inputs.html" .}}
+            {{if .AceEnabled}}{{template "ace-mode" .}}{{end}}
           </div>
         </div>
       </section>
@@ -57,17 +59,17 @@
            Being inside the form is also what lets the idea field submit
            directly: it used to live outside, with a hidden mirror input
            carrying its value. One field, one home. -->
-      <section class="panel assistant-panel" x-show="showAssistant" x-cloak>
+      <section class="panel assistant-panel" x-show="showAssistant && !isRecording" x-cloak>
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
           <span class="eyebrow"><span class="dot" style="background:var(--violet)"></span>AI ASSISTANT</span>
           <button type="button" class="icon-btn" @click="toggleAssistant(false)" aria-label="Close assistant">✕</button>
         </div>
         <!-- The copy names the model, because the two assistants are different
              tools: same box, different prompt, different shape of answer. -->
-        <p style="font-size:0.85rem; color:var(--text-secondary); margin:0 0 12px 0;" x-show="engine !== 'yue2'">
+        <p style="font-size:0.85rem; color:var(--text-secondary); margin:0 0 12px 0;" x-show="engine === 'minimax'">
           Describe your song idea in plain English — the assistant drafts lyrics with section tags and a style caption for you.
         </p>
-        <p style="font-size:0.85rem; color:var(--text-secondary); margin:0 0 12px 0;" x-show="engine === 'yue2'" x-cloak>
+        <p style="font-size:0.85rem; color:var(--text-secondary); margin:0 0 12px 0;" x-show="engine === 'yue2' && !isCover" x-cloak>
           Describe your song idea in plain English — the assistant drafts a YuE2 style line, tagged lyrics, and a planning depth, and tells you what it assumed.
         </p>
         <label for="idea" class="field-label" style="display:block; margin-bottom:6px;">Your idea</label>
@@ -77,16 +79,16 @@
                where to start typing. -->
           <textarea x-ref="assistantInput" class="input assistant-input" id="idea" name="idea" x-model="idea" rows="3" aria-describedby="assistant-input-help" :aria-invalid="ideaBytes > assistantLimit" style="flex:1; min-width:200px;"
             placeholder="A bittersweet folk song about leaving a coastal town in the rain…"></textarea>
-          <button type="button" class="btn" @click="ask()" :disabled="thinking || !idea.trim() || ideaBytes > assistantLimit" style="align-self:flex-end;">
-            <span x-show="!thinking">Draft it</span>
+          <button type="button" class="btn" @click="ask()" :disabled="thinking || (isCover ? (!referenceConfirmed || !referenceLyrics.trim() || (!idea.trim() && !lyrics.trim()) || fitBytes > assistantLimit) : (!idea.trim() || ideaBytes > assistantLimit))" style="align-self:flex-end;">
+            <span x-show="!thinking" x-text="isCover ? 'Fit lyrics to reference' : 'Draft it'">Draft it</span>
             <span x-show="thinking" x-cloak class="spin" aria-hidden="true"></span>
             <span x-show="thinking" x-cloak>Drafting…</span>
           </button>
         </div>
         <p id="assistant-input-help" class="help">Paste complete lyrics with your requested changes. Input is never shortened automatically.
-          <span class="charcount" x-text="`${ideaBytes.toLocaleString()} / ${assistantLimit.toLocaleString()} bytes`"></span>
+          <span class="charcount" x-text="`${(isCover ? fitBytes : ideaBytes).toLocaleString()} / ${assistantLimit.toLocaleString()} bytes${isCover ? ' combined context' : ''}`"></span>
         </p>
-        <p class="help" style="color:var(--warn);" x-show="ideaBytes > assistantLimit" x-cloak>Shorten the request before drafting; it exceeds the input limit.</p>
+        <p class="help" style="color:var(--warn);" x-show="(isCover ? fitBytes : ideaBytes) > assistantLimit" x-cloak>Shorten the request before drafting; it exceeds the input limit.</p>
         <p class="help" style="color:var(--warn); margin-top:8px;" x-show="error" x-cloak x-text="error" role="alert"></p>
 
         <!-- The YuE2 assistant discloses its assumptions instead of asking
@@ -104,22 +106,23 @@
 
       <!-- SECTION 2: LYRICS & STYLE (Accordion) -->
       <section class="panel">
-        <div class="accordion-header" @click="openLyrics = !openLyrics" role="button" tabindex="0">
+        <div class="accordion-header" @click="if (!isCover) openLyrics = !openLyrics" :role="isCover ? null : 'button'" :tabindex="isCover ? -1 : 0">
           <span class="eyebrow">
-            <span class="dot" style="background:var(--teal)"></span>CH.02 — LYRICS &amp; STYLE
+            <span class="dot" style="background:var(--teal)"></span><span x-text="transcribing ? 'Recording' : isCover ? 'Cover lyrics & style' : 'CH.02 — LYRICS & STYLE'">CH.02 — LYRICS &amp; STYLE</span>
           </span>
           <div style="display:flex; align-items:center; gap:12px;">
-            <button type="button" class="btn btn--ghost btn--sm" @click.stop="toggleAssistant()" style="padding:2px 8px; font-size:11px;">
+            <button type="button" class="btn btn--ghost btn--sm" @click.stop="toggleAssistant()" x-show="!isRecording" style="padding:2px 8px; font-size:11px;">
               ✨ Assistant
             </button>
             <!-- .stop, or clearing the form would also collapse the accordion. -->
             <button type="button" class="btn btn--ghost btn--sm" @click.stop="clear()" :disabled="!dirty"
                     style="padding:2px 8px; font-size:11px;">Clear</button>
-            <span class="accordion-toggle-icon" :class="{ 'open': openLyrics }">▼</span>
+            <span class="accordion-toggle-icon" x-show="!isCover" :class="{ 'open': openLyrics }">▼</span>
           </div>
         </div>
 
-        <div class="accordion-body" x-show="openLyrics" x-transition>
+        <div class="accordion-body" x-show="openLyrics || isCover" x-transition>
+          {{template "cover-workspace.html" .}}
           <!-- Optional: left blank, History files the song under a name taken
                from the style caption, and it can still be renamed there. -->
           <div class="field-group" style="margin-top:12px;">
@@ -128,20 +131,38 @@
               maxlength="120" placeholder="Name it, or leave blank and we'll pick one">
           </div>
 
-          <div class="field-group">
-            <label for="input" class="field-label" x-text="isCover ? 'Lyrics — optional' : 'Lyrics Prompt'">Lyrics Prompt</label>
-            <p class="help" x-show="isCover" x-cloak>Leave blank to transcribe the recording, or review and edit the words found above.</p>
-            <textarea id="input" name="input" rows="12" class="input-lyrics" x-model="lyrics"
+          {{if .AceEnabled}}{{template "ace-editor" .}}{{end}}
+          <template x-if="isCover && !hideWords && fitPreview">
+            <div class="field-group">
+              <label for="fitted-lyrics" class="field-label">Proposed lyrics</label>
+              <textarea id="fitted-lyrics" class="input-lyrics" rows="10" readonly :value="fitPreview.lyrics"></textarea>
+              <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:8px;">
+                <button type="button" class="btn" style="width:auto;" @click="applyFittedLyrics()">Use draft</button>
+                <button type="button" class="btn btn--ghost" style="width:auto;" @click="fitPreview = null; fitMessage = ''">Keep mine</button>
+              </div>
+              <details style="margin-top:8px;"><summary>What changed</summary>
+                <ul class="help"><template x-for="(note, i) in fitPreview.notes" :key="i"><li x-text="note"></li></template></ul>
+              </details>
+            </div>
+          </template>
+          <div class="field-group" x-show="!hideWords && (!isCover || !fitPreview)">
+            <label for="input" class="field-label" x-text="isCover ? 'Your lyrics' : 'Lyrics Prompt'">Lyrics Prompt</label>
+            <textarea id="input" name="input" :disabled="hideWords" rows="12" class="input-lyrics" x-model="lyrics"
               placeholder="[Intro]&#10;Morning light filtering through the pine&#10;&#10;[Chorus]&#10;Softly the world begins to breathe"></textarea>
             <div class="charcount"><span x-text="lyrics.length">0</span> chars</div>
+            <button type="button" class="btn btn--secondary" style="width:auto; margin-top:8px;" x-show="isCover && coverLyricsMode === 'own'" @click="fitLyrics()" :disabled="thinking || !referenceConfirmed || !lyrics.trim() || fitBytes > assistantLimit">
+              <span x-text="fitting ? 'Adjusting…' : 'Adjust phrasing'">Adjust phrasing</span>
+            </button>
           </div>
 
           <!-- Tags come from the engine, swapped client-side. MiniMax's list
                includes Post-Chorus, Instrumental and Solo; YuE2's prompt names a
                closed set and warns only Verse and Chorus are reliable. Showing
                one list for both would teach YuE2 tags it has no concept of. -->
+          <details x-show="!hideWords" :open="!isCover">
+          <summary x-show="isCover">Section tags</summary>
           <div class="field-group">
-            <span class="field-label">Section Tags</span>
+            <span class="field-label" x-show="!isCover">Section Tags</span>
             <div class="tags" role="group" aria-label="Section tags">
               <template x-for="t in tags" :key="t">
                 <button type="button" class="tag" :data-tag="'[' + t + ']'"
@@ -153,16 +174,20 @@
             </p>
           </div>
 
+          </details>
+
           <!-- The label and the placeholder both change with the engine: the
                two styles are different documents. MiniMax's is structured prose
                in named sections; YuE2's is one comma-separated line, and
                teaching it MiniMax's shape would produce a worse prompt. -->
-          <div class="field-group">
+          <div class="field-group" x-show="!transcribing">
             <span class="field-label" x-text="engine === 'yue2' ? 'Style' : 'Style Caption'">Style Caption</span>
             <textarea class="input input-caption" id="instructions" name="instructions" rows="6" x-model="caption"
-              :placeholder="stylePlaceholder"></textarea>
+              :placeholder="stylePlaceholder" :disabled="transcribing"></textarea>
+            <p class="help" x-show="isAce" :style="aceChars > 4096 && 'color:var(--warn)'" x-text="`${aceChars} / 4096 characters · style and lyrics`"></p>
+            <p class="help" x-show="isAce && !ace.instrumental && !lyrics.trim()" x-text="isCover ? 'Add words or choose Instrumental.' : 'Without lyrics, Flash makes an instrumental.'"></p>
             {{template "style-assist.html" (dict "Target" "instructions" "Lyrics" "input" "Engine" "")}}
-            <p class="help" x-show="engine === 'yue2'" x-cloak>
+            <p class="help" x-show="engine === 'yue2' && !isCover" x-cloak>
               One line: language, genre, mood, vocal character, instruments, tempo.
               Production details belong here, never in the lyrics.
             </p>
@@ -187,7 +212,7 @@
       </section>
 
       <!-- SECTION 3: CONFIGURATION SETTINGS (Accordion) -->
-      <section class="panel">
+      <section class="panel" x-show="!transcribing">
         <div class="accordion-header" @click="openConfig = !openConfig" role="button" tabindex="0">
           <span class="eyebrow">
             <span class="dot" style="background:var(--violet)"></span>CH.03 — CONFIGURATION
@@ -198,11 +223,12 @@
         <div class="accordion-body" x-show="openConfig" x-transition>
           <div class="field-group" style="margin-top:12px;">
 
+            {{if .AceEnabled}}{{template "ace-settings" .}}{{end}}
             <!-- BPM / Key / Vocals are MiniMax-scoped. They are also decorative
                  for MiniMax — nothing sends them today — but hiding them under
                  YuE2 at least stops the form implying they do something there.
                  YuE2 has no such parameters at all. -->
-            <div class="rack-row" x-show="engine !== 'yue2'">
+            <div class="rack-row" x-show="engine === 'minimax'">
               <span class="field-label">BPM</span>
               <input type="range" id="bpm" min="60" max="180" value="96" x-model="bpm">
               <span class="bpm-value" x-text="bpm">96</span>
@@ -213,7 +239,7 @@
                  song's length follows from the lyrics and the score the model
                  plans. A slider that silently did nothing would be worse than
                  no slider, so it is replaced by the reason it is gone. -->
-            <div class="rack-row" style="flex-direction:column; align-items:stretch;" x-show="engine !== 'yue2'">
+            <div class="rack-row" style="flex-direction:column; align-items:stretch;" x-show="engine === 'minimax'">
               <div style="display:flex; justify-content:space-between; align-items:center;">
                 <span class="field-label">Length</span>
                 <span class="duration-display" x-text="formatDur(dur)">30s</span>
@@ -241,7 +267,7 @@
             </div>
 
             <!-- Key Dropdown (MiniMax only) -->
-            <div class="rack-row" x-show="engine !== 'yue2'">
+            <div class="rack-row" x-show="engine === 'minimax'">
               <span class="field-label">Key</span>
               <select id="key" x-model="key">
                 <option value="C Major">C Major</option>
@@ -265,9 +291,9 @@
               </select>
             </div>
 
-            <div class="rack-row" x-show="isCover" x-cloak>
+            <div class="rack-row" x-show="isCover && !isAce" x-cloak>
               <label class="field-label" for="generate-strength">Style strength</label>
-              <select id="generate-strength" name="style_strength" x-model="styleStrength" :disabled="!isCover">
+              <select id="generate-strength" name="style_strength" x-model="styleStrength" :disabled="!isCover || isAce">
                 <option value="off">Off — closest to the recording</option>
                 <option value="balanced">Balanced — new style, clearer words</option>
                 <option value="strong">Strong — more style, may slur words</option>
@@ -278,7 +304,7 @@
             <div class="rack-row">
               <span class="field-label">Seed</span>
               <div class="seed-row">
-                <input type="number" id="seed" name="seed" x-model.number="seed" placeholder="Optional">
+                <input type="number" id="seed" name="seed" :disabled="transcribing" :min="isAce ? 0 : null" :max="isAce ? 4294967295 : null" x-model.number="seed" placeholder="Optional">
                 <button type="button" class="icon-btn" @click="seed = Math.floor(100000 + Math.random()*899999)" aria-label="Randomize seed">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3l4 4-4 4M3 7h13M7 21l-4-4 4-4M21 17H8"/></svg>
                 </button>
@@ -288,7 +314,7 @@
             <!-- Vocals Rocker Toggle (MiniMax only). YuE2's equivalent is
                  Instrumental, below, which is a real parameter rather than a
                  display toggle. -->
-            <div class="rack-row toggle-row" x-show="engine !== 'yue2'">
+            <div class="rack-row toggle-row" x-show="engine === 'minimax'">
               <span class="field-label">Vocals</span>
               <div style="display:flex;align-items:center;">
                 <button type="button" class="toggle" id="vocals-toggle" :aria-pressed="vocals" @click="vocals = !vocals" :aria-label="vocals ? 'Vocals on' : 'Vocals off'"><span class="knob"></span></button>
@@ -332,9 +358,9 @@
              generation on MiniMax, which has no instrumental path, but not on
              YuE2. The style caption is required either way: it is what names
              the music. -->
-        <button type="submit" class="generate-btn" id="generate" :disabled="lookingUp || (isCover && !sourceFile) || !caption.trim() || (engine !== 'yue2' && !lyrics.trim())">
+        <button type="submit" class="generate-btn" id="generate" :disabled="lookingUp || (needsUpload && !sourceFile) || (!transcribing && !caption.trim()) || (engine === 'minimax' && !lyrics.trim()) || (isAce && !transcribing && (aceChars > 4096 || (isCover && !ace.instrumental && !lyrics.trim()) || (ace.mode === 'score/render' && !ace.abc.trim())))">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4l14 8-14 8V4z" fill="currentColor" stroke="none"/></svg>
-          <span id="generate-label" x-text="isCover ? 'Generate cover' : 'Generate'">Generate</span>
+          <span id="generate-label" x-text="isCover ? 'Generate cover' : isAce ? ({'score/render':'Render score','score/transcribe':'Transcribe recording','score/generate':'Compose score',variations:'Generate variations'})[ace.mode] || 'Generate' : 'Generate'">Generate</span>
         </button>
 
         <div class="status-line" role="status" aria-live="polite">
@@ -348,6 +374,7 @@
   <!-- SECTION 4: Job output fragment area -->
   <div id="job" style="margin-top: calc(var(--unit)*2)"></div>
 
+  {{if .AceEnabled}}{{template "ace-jobs"}}{{end}}
   <p class="footer-note">MM3 — songs are stored on this server and stay private until you share them</p>
 </div>
 
@@ -370,7 +397,13 @@ function mm3Page() {
   return {
     ...mm3Defaults(),
     ...mm3Cover(),
-    get isCover() { return this.engine === 'yue2' && this.mode === 'cover'; },
+    get isAce() { return this.engine === 'ace_music_v1_flash'; },
+    get transcribing() { return this.isAce && this.ace.mode === 'score/transcribe'; },
+    get hideWords() { return this.transcribing || (this.isAce && this.ace.instrumental); },
+    get isCover() { return this.isAce ? this.ace.mode === 'cover' : this.engine === 'yue2' && this.mode === 'cover'; },
+    get isRecording() { return this.isCover || this.transcribing; },
+    get needsUpload() { return this.isRecording && !(this.isAce && this.ace.source); },
+    get aceChars() { return [...this.caption.trim()].length + (this.hideWords ? 0 : [...this.lyrics.trim()].length); },
     showAssistant: false, thinking: false, error: '',
     openEngine: true, openLyrics: true, openConfig: true,
     saveTimer: null,
@@ -379,6 +412,7 @@ function mm3Page() {
     notes: [],
     get assistantLimit() { return window.MM3_ASSISTANT_MAX_BYTES; },
     get ideaBytes() { return new TextEncoder().encode(this.idea.trim()).length; },
+    get fitBytes() { return this.fitContextBytes(); },
 
     // The section tags the selected engine accepts. Both lists ship in the
     // page, so switching engine re-renders the row without a round trip.
@@ -391,6 +425,7 @@ function mm3Page() {
     // about each. MiniMax's is structured prose in named sections; YuE2's is a
     // single comma-separated line.
     get stylePlaceholder() {
+      if (this.isAce) return 'Warm acoustic folk, brushed drums, close harmonies and a wide, soaring chorus';
       if (this.engine === 'yue2') {
         return 'City Pop, upbeat, groovy bass, electric guitar, neon city night — one line, comma-separated';
       }
@@ -416,6 +451,7 @@ function mm3Page() {
         if (this.engine !== 'yue2') this.mode = 'create';
       });
       this.$watch('mode', () => this.resetRecording());
+      this.$watch('ace.mode', () => { this.resetRecording(); this.openLyrics = true; this.openConfig = true; });
       MM3_DRAFT_FIELDS.forEach(f => this.$watch(f, () => this.save()));
     },
 
@@ -429,7 +465,8 @@ function mm3Page() {
       if (!saved) return;
       MM3_DRAFT_FIELDS.forEach(f => { if (saved[f] !== undefined) this[f] = saved[f]; });
       this.dur = mm3ClampDur(this.dur);
-      if (this.engine !== 'yue2' || !window.MM3_YUE2_ENABLED) this.engine = 'minimax';
+      this.ace = {...mm3Defaults().ace, ...this.ace};
+      if (!(this.isAce && window.MM3_ACE_ENABLED) && (this.engine !== 'yue2' || !window.MM3_YUE2_ENABLED)) this.engine = 'minimax';
       if (this.engine !== 'yue2' || this.mode !== 'cover') this.mode = 'create';
     },
 
@@ -461,6 +498,7 @@ function mm3Page() {
       return `${s}s`;
     },
     async ask() {
+      if (this.isCover) return this.fitLyrics();
       if (this.thinking) return;
       if (this.ideaBytes > this.assistantLimit) {
         this.error = 'The idea or pasted lyrics exceed the input limit. Shorten them before drafting.';
@@ -487,7 +525,7 @@ function mm3Page() {
         // Falsy, not undefined: YuE2 has no duration parameter and answers 0,
         // which must not be clamped to the 30s floor and shown as a choice the
         // user never made. The length control is hidden under YuE2 anyway.
-        if (d.audio_duration) this.dur = mm3ClampDur(d.audio_duration);
+        if (!this.isAce && d.audio_duration) this.dur = mm3ClampDur(d.audio_duration);
         if (d.seed != null) this.seed = d.seed;
         // Present only on a YuE2 draft. An empty COT is left as-is so the
         // engine applies its own default rather than a value invented here.

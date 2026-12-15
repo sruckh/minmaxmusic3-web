@@ -40,6 +40,7 @@ window.mm3ApplyTheme = function (t) {
 window.MM3_USER = {{if .User}}{{.User.Username}}{{else}}""{{end}};
 </script>
 <script src="/static/draft.js"></script>
+{{if .AceEnabled}}<script src="/static/flash.js"></script>{{end}}
 <script src="/static/style-assist.js"></script>
 <script src="/static/htmx.min.js" defer></script>
 <script src="/static/alpine.min.js" defer></script>
