@@ -101,10 +101,11 @@ function flashJob() {
       switch (this.job.state) {
         case 'queued': return this.job.action ? [] : ['cancel'];
         case 'running': return this.live.Controllable ? (this.job.mode === 'score/transcribe' ? ['cancel'] : ['pause','stop','cancel']) : [];
-        case 'paused': return ['resume','stop','cancel'];
-        case 'interrupted': return ['resume'];
-        case 'uncertain': return ['check'];
-        case 'partial': return ['continue'];
+        case 'paused': return ['resume','stop','cancel','dismiss'];
+        case 'interrupted': return ['resume','dismiss'];
+        case 'uncertain': return ['check','dismiss'];
+        case 'partial': return ['continue','dismiss'];
+        case 'failed': case 'cancelled': case 'stopped': case 'succeeded': return ['dismiss'];
         default: return [];
       }
     },
@@ -117,11 +118,17 @@ function flashJob() {
     async control(action) {
       if (this.sending || this.pending) return;
       if (action === 'cancel' && !confirm('Cancel this take without saving its unfinished audio?')) return;
+      if (action === 'dismiss' && !confirm('Dismiss this run? Saved songs stay in History.')) return;
       this.sending = true;
       try {
         const body = new URLSearchParams({action, take: this.live.Take || ''});
         const res = await fetch(path, {method: 'POST', body});
         if (!res.ok) throw Error(await res.text());
+        if (action === 'dismiss') {
+          this.destroy();
+          this.$el.remove();
+          return;
+        }
         this.pending = action; this.notice = 'Requested: ' + action;
         clearTimeout(timer); await this.poll();
       } catch (e) { this.notice = e.message; }

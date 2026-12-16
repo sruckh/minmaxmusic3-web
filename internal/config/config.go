@@ -9,9 +9,11 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"regexp"
 	"strconv"
+	"strings"
 )
 
 type Config struct {
@@ -29,6 +31,8 @@ type Config struct {
 	AudioDir       string
 	MaxInFlight    int
 
+	// AceEndpoint is the Flash load balancer endpoint ID or its full RunPod
+	// URL; AceEndpointID normalises either form to the ID.
 	AceEndpoint, AceRunPodKey, AceKey string
 	RunPodEndpoint                    string
 	RunPodAPIKey                      string
@@ -91,8 +95,36 @@ func (c *Config) Yue2Enabled() bool {
 
 var endpointID = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9-]{0,62}$`)
 
+// aceEndpointID accepts either the bare endpoint ID or the full RunPod
+// endpoint URL (https://<id>.api.runpod.ai). The direct worker host is built
+// from the ID, so a URL stored in the secret must not disable Flash.
+func aceEndpointID(v string) string {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return ""
+	}
+	if !strings.Contains(v, "://") {
+		return v
+	}
+	u, err := url.Parse(v)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") {
+		return ""
+	}
+	host := u.Hostname()
+	const suffix = ".api.runpod.ai"
+	if len(host) <= len(suffix) || !strings.EqualFold(host[len(host)-len(suffix):], suffix) {
+		return ""
+	}
+	return host[:len(host)-len(suffix)]
+}
+
+// AceEndpointID is the endpoint ID the direct Flash client is built from.
+func (c *Config) AceEndpointID() string {
+	return aceEndpointID(c.AceEndpoint)
+}
+
 func (c *Config) AceEnabled() bool {
-	return endpointID.MatchString(c.AceEndpoint) && len(c.AceKey) >= 32 && c.AceRunPodKey != ""
+	return endpointID.MatchString(c.AceEndpointID()) && len(c.AceKey) >= 32 && c.AceRunPodKey != ""
 }
 
 func env(key, def string) string {

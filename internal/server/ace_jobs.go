@@ -55,6 +55,8 @@ func (s *Server) aceJob(w http.ResponseWriter, r *http.Request) {
 			}
 		case j.State == "queued" && action == "cancel" && j.AceAction == "":
 			err = s.st.TransitionJob(j.ID, j.State, "cancelled", nil)
+		case action == "dismiss" && j.State != "running" && j.State != "queued":
+			err = s.st.DismissAceJob(j.ID, a)
 		case j.State == "paused" && (action == "stop" || action == "cancel" || action == "resume"), j.State == "interrupted" && action == "resume", j.State == "uncertain" && action == "check", j.State == "partial" && action == "continue":
 			if (action == "resume" || action == "continue") && !s.genAllowed(w, r, s.genLimiter, "generation") {
 				return

@@ -21,7 +21,7 @@
 <div class="ace-actions">
   <button type="button" class="btn btn--secondary" x-show="job.state === 'running' && job.preview" @click="toggle()" x-text="listening ? 'Mute preview' : 'Listen live'"></button>
   <template x-for="action in actions" :key="action">
-    <button type="button" class="btn btn--ghost" :disabled="sending || !!pending" @click="control(action)" x-text="({pause:'Pause',resume:'Resume',stop:'Stop and save',cancel:'Cancel',check:'Check status',continue:'Continue variations'})[action]"></button>
+    <button type="button" class="btn btn--ghost" :disabled="sending || !!pending" @click="control(action)" x-text="({pause:'Pause',resume:'Resume',stop:'Stop and save',cancel:'Cancel',check:'Check status',continue:'Continue variations',dismiss:'Dismiss'})[action]"></button>
   </template>
 </div>
 <details x-show="live.ABC || job.abc">

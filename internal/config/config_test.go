@@ -62,6 +62,36 @@ func TestYue2KeyFallsBackToTheSharedRunPodKey(t *testing.T) {
 	}
 }
 
+// Flash is enabled by a bare endpoint ID or by the full RunPod endpoint URL;
+// either way the direct client is built from the ID alone. A URL must not
+// silently hide the engine as it did in production.
+func TestAceEndpointAcceptsIDOrURL(t *testing.T) {
+	key := strings.Repeat("k", 32)
+	for _, tc := range []struct {
+		name     string
+		endpoint string
+		wantID   string
+		wantOn   bool
+	}{
+		{name: "bare id", endpoint: "abcdef123456", wantID: "abcdef123456", wantOn: true},
+		{name: "https url", endpoint: "https://abcdef123456.api.runpod.ai", wantID: "abcdef123456", wantOn: true},
+		{name: "url with trailing slash", endpoint: "https://abcdef123456.api.runpod.ai/", wantID: "abcdef123456", wantOn: true},
+		{name: "foreign host rejected", endpoint: "https://example.com", wantID: "", wantOn: false},
+		{name: "garbage rejected", endpoint: "https://.api.runpod.ai", wantID: "", wantOn: false},
+		{name: "empty", endpoint: "", wantID: "", wantOn: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := Config{AceEndpoint: tc.endpoint, AceRunPodKey: "rp", AceKey: key}
+			if got := c.AceEndpointID(); got != tc.wantID {
+				t.Errorf("AceEndpointID() = %q, want %q", got, tc.wantID)
+			}
+			if got := c.AceEnabled(); got != tc.wantOn {
+				t.Errorf("AceEnabled() = %v, want %v", got, tc.wantOn)
+			}
+		})
+	}
+}
+
 // The presence of a separate key is reported, never the key. It reaches a log
 // line read by whoever is diagnosing a deploy.
 func TestSummaryReportsKeyPresenceNotValue(t *testing.T) {

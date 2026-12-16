@@ -13,6 +13,12 @@
 .ace-controls summary { cursor: pointer; padding-block: .65rem; }
 .ace-controls details { border-top: 1px solid var(--border); margin-top: .75rem; }
 .ace-controls :is(input:not([type=checkbox]), select, textarea, progress) { width: 100%; min-width: 0; margin-top: .35rem; }
+/* Tailwind's preflight strips native input chrome; bare inputs need the same
+   surface and border as `input.input` or only their placeholder text shows. */
+.ace-controls :is(input[type=text], input[type=number], input[type=search], input[type=url], input:not([type])) {
+  background: var(--surface-sunken); border: 1px solid var(--border); border-radius: var(--radius);
+  color: var(--text-primary); font-family: var(--font-mono); font-size: 0.8rem; padding: 8px 10px;
+}
 .ace-controls input[type=checkbox] { width: auto; margin-right: .4rem; accent-color: var(--green); }
 .ace-controls textarea, .ace-controls pre { font: .875rem/1.55 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 22rem; overflow: auto; }
 .ace-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem),1fr)); gap: .875rem; margin-block: 1rem; }

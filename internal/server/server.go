@@ -181,7 +181,7 @@ func (s *Server) Start() error {
 	}
 	s.wk = worker.New(st, s.rps, s.log, s.cfg.AudioDir, s.cfg.MaxInFlight)
 	if s.cfg.AceEnabled() {
-		s.wk.Flash = &worker.Flash{Client: &ace.Client{BaseURL: "https://" + s.cfg.AceEndpoint + ".api.runpod.ai", RunPodKey: s.cfg.AceRunPodKey, Key: s.cfg.AceKey}}
+		s.wk.Flash = &worker.Flash{Client: &ace.Client{BaseURL: "https://" + s.cfg.AceEndpointID() + ".api.runpod.ai", RunPodKey: s.cfg.AceRunPodKey, Key: s.cfg.AceKey}}
 	}
 	return nil
 }

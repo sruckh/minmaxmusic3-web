@@ -168,6 +168,49 @@ func TestFlashScopeAndScoreOnly(t *testing.T) {
 		}
 	}
 }
+func TestFlashDismissStuckJobs(t *testing.T) {
+	s, h := flashEnv(t)
+	u, _ := s.st.GetUserByUsername("harness-user")
+	for _, state := range []string{"uncertain", "partial", "interrupted", "paused", "failed"} {
+		j := &store.Job{ID: "dismiss-" + state, Engine: store.EngineAce, UserID: u.ID, Mode: "generate", CreatedAt: time.Now()}
+		if err := s.st.CreateJob(j); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.st.TransitionJob(j.ID, store.StateQueued, state, nil); err != nil {
+			t.Fatal(err)
+		}
+		if res := postFormCookie(h, "/flash/jobs/"+j.ID, url.Values{"action": {"dismiss"}}); res.Code != 202 {
+			t.Fatalf("dismiss %s: %d %s", state, res.Code, res.Body.String())
+		}
+		if got, _ := s.st.Job(j.ID, store.UserAccess(u.ID)); got != nil {
+			t.Fatalf("%s still present after dismiss", state)
+		}
+	}
+	// Running and queued jobs cannot be dismissed through this control.
+	for _, state := range []string{"running", "queued"} {
+		j := &store.Job{ID: "keep-" + state, Engine: store.EngineAce, UserID: u.ID, Mode: "generate", CreatedAt: time.Now()}
+		if err := s.st.CreateJob(j); err != nil {
+			t.Fatal(err)
+		}
+		if state == "running" {
+			if err := s.st.TransitionJob(j.ID, store.StateQueued, state, nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if res := postFormCookie(h, "/flash/jobs/"+j.ID, url.Values{"action": {"dismiss"}}); res.Code != 409 {
+			t.Fatalf("dismiss %s should be refused: %d", state, res.Code)
+		}
+	}
+	// Another user's job answers the same 404 as a missing id.
+	other := &store.Job{ID: "other-stuck", Engine: store.EngineAce, UserID: "other", Mode: "generate", CreatedAt: time.Now()}
+	if err := s.st.CreateJob(other); err != nil {
+		t.Fatal(err)
+	}
+	if get(h, "/flash/jobs/other-stuck").Code != 404 {
+		t.Fatal("disclosed other user's job")
+	}
+}
+
 func TestFlashValidation(t *testing.T) {
 	s, h := flashEnv(t)
 	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
