@@ -101,11 +101,11 @@ function flashJob() {
       switch (this.job.state) {
         case 'queued': return this.job.action ? [] : ['cancel'];
         case 'running': return this.live.Controllable ? (this.job.mode === 'score/transcribe' ? ['cancel'] : ['pause','stop','cancel']) : [];
-        case 'paused': return ['resume','stop','cancel','dismiss'];
-        case 'interrupted': return ['resume','dismiss'];
-        case 'uncertain': return ['check','dismiss'];
-        case 'partial': return ['continue','dismiss'];
-        case 'failed': case 'cancelled': case 'stopped': case 'succeeded': return ['dismiss'];
+        case 'paused': return ['resume','stop','cancel','delete'];
+        case 'interrupted': return ['resume','delete'];
+        case 'uncertain': return ['check','delete'];
+        case 'partial': return ['continue','delete'];
+        case 'failed': case 'cancelled': case 'stopped': case 'succeeded': return ['delete'];
         default: return [];
       }
     },
@@ -118,13 +118,13 @@ function flashJob() {
     async control(action) {
       if (this.sending || this.pending) return;
       if (action === 'cancel' && !confirm('Cancel this take without saving its unfinished audio?')) return;
-      if (action === 'dismiss' && !confirm('Dismiss this run? Saved songs stay in History.')) return;
+      if (action === 'delete' && !confirm('Delete this run and any songs it saved? This cannot be undone.')) return;
       this.sending = true;
       try {
         const body = new URLSearchParams({action, take: this.live.Take || ''});
         const res = await fetch(path, {method: 'POST', body});
         if (!res.ok) throw Error(await res.text());
-        if (action === 'dismiss') {
+        if (action === 'delete') {
           this.destroy();
           this.$el.remove();
           return;

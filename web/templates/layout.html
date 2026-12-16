@@ -13,7 +13,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,300;0,9..144,500;1,9..144,500&family=Hanken+Grotesk:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/static/app.css">
+<link rel="stylesheet" href="{{asset "app.css"}}">
 <script>
 // Theme before first paint: stored choice, else system preference.
 //
@@ -39,11 +39,11 @@ window.mm3ApplyTheme = function (t) {
 // both read this at parse time.
 window.MM3_USER = {{if .User}}{{.User.Username}}{{else}}""{{end}};
 </script>
-<script src="/static/draft.js"></script>
-{{if .AceEnabled}}<script src="/static/flash.js"></script>{{end}}
-<script src="/static/style-assist.js"></script>
-<script src="/static/htmx.min.js" defer></script>
-<script src="/static/alpine.min.js" defer></script>
+<script src="{{asset "draft.js"}}"></script>
+{{if .AceEnabled}}<script src="{{asset "flash.js"}}"></script>{{end}}
+<script src="{{asset "style-assist.js"}}"></script>
+<script src="{{asset "htmx.min.js"}}" defer></script>
+<script src="{{asset "alpine.min.js"}}" defer></script>
 {{end}}
 
 {{define "nav"}}

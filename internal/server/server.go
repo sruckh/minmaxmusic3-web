@@ -5,9 +5,12 @@ package server
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"html/template"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"os"
@@ -21,6 +24,29 @@ import (
 	"github.com/sruckh/minmaxmusic3-web/internal/store"
 	"github.com/sruckh/minmaxmusic3-web/internal/worker"
 )
+
+// assetVersions hashes every file under the static directory so templates can
+// point browsers and caches at a fresh URL after a deploy.
+func assetVersions(dir string) map[string]string {
+	out := map[string]string{}
+	_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		rel, err := filepath.Rel(dir, p)
+		if err != nil {
+			return nil
+		}
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return nil
+		}
+		sum := sha256.Sum256(b)
+		out[filepath.ToSlash(rel)] = hex.EncodeToString(sum[:])[:12]
+		return nil
+	})
+	return out
+}
 
 // Server holds parsed templates, services, and app configuration.
 type Server struct {
@@ -49,7 +75,14 @@ type Server struct {
 // New parses templates from <WebDir>/templates. Paths come from config, so
 // the binary never depends on the process CWD.
 func New(cfg *config.Config, log *slog.Logger) (*Server, error) {
+	versions := assetVersions(filepath.Join(cfg.WebDir, "static"))
 	tpl, err := template.New("").Funcs(template.FuncMap{
+		"asset": func(name string) string {
+			if v := versions[name]; v != "" {
+				return "/static/" + name + "?v=" + v
+			}
+			return "/static/" + name
+		},
 		"duration": func(secs float64) string {
 			return fmt.Sprintf("%d:%02d", int(secs)/60, int(secs)%60)
 		},
@@ -244,7 +277,10 @@ func (s *Server) Routes() http.Handler {
 	s.registerAdmin(rt)
 
 	static := http.FileServer(http.Dir(filepath.Join(s.cfg.WebDir, "static")))
-	rt.handle("GET /static/", http.StripPrefix("/static/", static))
+	rt.handle("GET /static/", http.StripPrefix("/static/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-cache")
+		static.ServeHTTP(w, r)
+	})))
 
 	s.routes = rt.patterns
 	s.classifier = newClassifier()

@@ -70,7 +70,7 @@ The application is **multi-user and closed by default**: every route except sign
 - **Compose score only** creates notation. Use **Edit and render score** in History to change ABC, preview key or tempo edits and validate complete bars. Compare any trimmed result before accepting it. Validation contacts the worker and can wake a billable GPU; editing locally does not.
 - **Variations** creates 2–8 separate takes sequentially. Finished children remain in History if a batch stops early. Continuing a batch can generate more billable takes.
 - **Listen live** joins the current audio preview. A slow listener may skip ahead. Leaving the page does not stop generation. Reopen Generate or History to check progress. Pause saves a checkpoint; Resume continues it. Stop keeps available partial work; Cancel abandons it. During publication, wait for the result. After a disconnect, check status rather than submitting another song.
-- **Dismiss** removes a finished, failed or stuck Flash run from the active and result panels. Saved songs stay in History; running and queued takes must be stopped or cancelled first.
+- **Delete** removes a finished, failed or stuck Flash run from the active and result panels, deleting its job record, any songs it saved, and their stored files. Running and queued takes must be stopped or cancelled first.
 - **Regenerate ending** branches from a compatible checkpoint at a time in seconds or an exact ABC prefix. Checkpoints normally expire after seven days; downloaded audio and scores remain available. An edited score can be rendered as a new take without a checkpoint.
 
 The [Flash worker](https://github.com/sruckh/AceMusicV1Flash) uses **RunPod Load Balancing**, not the queue API. The Go server needs outbound HTTPS and WebSocket access to the endpoint and HTTPS access to signed Backblaze B2 objects. The browser uses only authenticated app requests for generation. Set `MM3_PUBLIC_URL` to the external HTTPS origin and add its exact hostname to the worker’s `SOURCE_HOSTS` for recordings. The signed route must be reachable on port 443 without redirects. Check proxy upload limits, storage for masters, and [model attribution and hosting terms](https://github.com/sruckh/AceMusicV1Flash/blob/main/THIRD_PARTY_NOTICES.md) before enabling access.
@@ -409,7 +409,7 @@ Access is enforced by one middleware wrapping the entire mux: anything not liste
 | `GET /audio/{id}` | `GET` | Owner / Shared / Admin | Play M4A, Flash MP3 or legacy WAV. Score-only entries have no audio route. |
 | `/flash/score` | `POST` | Authenticated | Preview notation edits or validate with Flash. |
 | `/flash/active` | `GET` | Owner | Retrieve active and recoverable Flash jobs. |
-| `/flash/jobs/{id}` | `GET`, `POST` | Owner | Progress, optional preview frames and take controls. POST `action=dismiss` clears a non-running Flash job record while keeping saved songs. |
+| `/flash/jobs/{id}` | `GET`, `POST` | Owner | Progress, optional preview frames and take controls. POST `action=delete` removes a non-running Flash run, its saved songs and stored files. |
 | `/songs/{id}/file/{format}` | `GET` | Owner / Shared / Admin | Download `flac` or `abc`; `json` metadata is restricted to owner/admin. |
 | `GET /admin` | `GET` | Admin | User administration dashboard with pending-request badge. |
 | `POST /admin/users/{id}/approve` | `POST` | Admin | Approve an account. |

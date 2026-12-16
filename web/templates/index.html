@@ -6,7 +6,7 @@
      round trip. Declared before the component so it is defined by the time
      Alpine walks the tree. -->
 <script>window.MM3_ACE_ENABLED = {{.AceEnabled}}; window.MM3_TAGS = {{.TagsJSON}}; window.MM3_YUE2_ENABLED = {{.Yue2Enabled}}; window.MM3_LYRICS_ENABLED = {{.LyricsEnabled}}; window.MM3_ASSISTANT_MAX_BYTES = {{.AssistantMaxInputBytes}};</script>
-<script src="/static/lyrics.js"></script>
+<script src="{{asset "lyrics.js"}}"></script>
 <div class="shell" x-data="mm3Page()">
   {{template "nav" .}}
 

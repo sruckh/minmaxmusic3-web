@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -168,25 +169,40 @@ func TestFlashScopeAndScoreOnly(t *testing.T) {
 		}
 	}
 }
-func TestFlashDismissStuckJobs(t *testing.T) {
+func TestFlashDeleteStuckJobs(t *testing.T) {
 	s, h := flashEnv(t)
 	u, _ := s.st.GetUserByUsername("harness-user")
+	dir := t.TempDir()
 	for _, state := range []string{"uncertain", "partial", "interrupted", "paused", "failed"} {
-		j := &store.Job{ID: "dismiss-" + state, Engine: store.EngineAce, UserID: u.ID, Mode: "generate", CreatedAt: time.Now()}
+		j := &store.Job{ID: "delete-" + state, Engine: store.EngineAce, UserID: u.ID, Mode: "generate", CreatedAt: time.Now()}
 		if err := s.st.CreateJob(j); err != nil {
 			t.Fatal(err)
 		}
 		if err := s.st.TransitionJob(j.ID, store.StateQueued, state, nil); err != nil {
 			t.Fatal(err)
 		}
-		if res := postFormCookie(h, "/flash/jobs/"+j.ID, url.Values{"action": {"dismiss"}}); res.Code != 202 {
-			t.Fatalf("dismiss %s: %d %s", state, res.Code, res.Body.String())
+		// A saved take belonging to the run must go with it, including its files.
+		audio := filepath.Join(dir, j.ID+".mp3")
+		if err := os.WriteFile(audio, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.st.CreateSong(&store.Song{ID: "song-" + state, JobID: j.ID, Engine: store.EngineAce, UserID: u.ID, AudioPath: audio, CreatedAt: time.Now()}); err != nil {
+			t.Fatal(err)
+		}
+		if res := postFormCookie(h, "/flash/jobs/"+j.ID, url.Values{"action": {"delete"}}); res.Code != 202 {
+			t.Fatalf("delete %s: %d %s", state, res.Code, res.Body.String())
 		}
 		if got, _ := s.st.Job(j.ID, store.UserAccess(u.ID)); got != nil {
-			t.Fatalf("%s still present after dismiss", state)
+			t.Fatalf("%s still present after delete", state)
+		}
+		if got, _ := s.st.Song("song-"+state, store.UserAccess(u.ID)); got != nil {
+			t.Fatalf("%s song still present after delete", state)
+		}
+		if _, err := os.Stat(audio); !os.IsNotExist(err) {
+			t.Fatalf("%s audio file still present after delete", state)
 		}
 	}
-	// Running and queued jobs cannot be dismissed through this control.
+	// Running and queued jobs cannot be deleted through this control.
 	for _, state := range []string{"running", "queued"} {
 		j := &store.Job{ID: "keep-" + state, Engine: store.EngineAce, UserID: u.ID, Mode: "generate", CreatedAt: time.Now()}
 		if err := s.st.CreateJob(j); err != nil {
@@ -197,8 +213,8 @@ func TestFlashDismissStuckJobs(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if res := postFormCookie(h, "/flash/jobs/"+j.ID, url.Values{"action": {"dismiss"}}); res.Code != 409 {
-			t.Fatalf("dismiss %s should be refused: %d", state, res.Code)
+		if res := postFormCookie(h, "/flash/jobs/"+j.ID, url.Values{"action": {"delete"}}); res.Code != 409 {
+			t.Fatalf("delete %s should be refused: %d", state, res.Code)
 		}
 	}
 	// Another user's job answers the same 404 as a missing id.

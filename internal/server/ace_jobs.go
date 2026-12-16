@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 
@@ -55,8 +56,16 @@ func (s *Server) aceJob(w http.ResponseWriter, r *http.Request) {
 			}
 		case j.State == "queued" && action == "cancel" && j.AceAction == "":
 			err = s.st.TransitionJob(j.ID, j.State, "cancelled", nil)
-		case action == "dismiss" && j.State != "running" && j.State != "queued":
-			err = s.st.DismissAceJob(j.ID, a)
+		case action == "delete" && j.State != "running" && j.State != "queued":
+			var paths []string
+			paths, err = s.st.DeleteAceJob(j.ID, a)
+			if err == nil {
+				for _, p := range paths {
+					if rmErr := os.Remove(p); rmErr != nil && !os.IsNotExist(rmErr) {
+						s.log.Warn("delete Flash file", "path", p, "err", rmErr)
+					}
+				}
+			}
 		case j.State == "paused" && (action == "stop" || action == "cancel" || action == "resume"), j.State == "interrupted" && action == "resume", j.State == "uncertain" && action == "check", j.State == "partial" && action == "continue":
 			if (action == "resume" || action == "continue") && !s.genAllowed(w, r, s.genLimiter, "generation") {
 				return
