@@ -93,6 +93,31 @@ func TestFlashRecoveryAndSplitPreview(t *testing.T) {
 		t.Fatal(err, g, calls.Load())
 	}
 }
+func TestFlashPreviewWindowAndResponseCap(t *testing.T) {
+	f := &Flash{job: "j", live: Preview{Take: "j"}}
+	const chunkFrames = 4800 // 0.1 s
+	for i := int64(0); i < 700; i++ { // 70 s of audio
+		f.event(ace.Event{Event: "pcm", Start: i * chunkFrames, End: (i + 1) * chunkFrames, PCM: make([]byte, chunkFrames*8)})
+	}
+	if len(f.chunks) > previewMaxChunks || f.size > previewKeepFrames*previewFrameBytes {
+		t.Fatalf("rolling buffer exceeded bounds: %d chunks, %d bytes", len(f.chunks), f.size)
+	}
+	_, out := f.Snapshot("j", 0, "j")
+	var frames int64
+	for _, c := range out {
+		frames += int64(len(c.PCM) / previewFrameBytes)
+	}
+	if frames == 0 || frames > previewResponseFrames+chunkFrames {
+		t.Fatalf("Snapshot returned %d frames, want <= %d", frames, previewResponseFrames+chunkFrames)
+	}
+	// The next request continues from where the capped response ended.
+	cursor := out[0].Start + frames
+	_, rest := f.Snapshot("j", cursor, "j")
+	if len(rest) == 0 || rest[0].Start < cursor {
+		t.Fatalf("continuation did not follow cursor %d: %+v", cursor, rest[:1])
+	}
+}
+
 func TestFlashBatchResume(t *testing.T) {
 	var calls atomic.Int32
 	w, j := flashWorker(t, func(w http.ResponseWriter, r *http.Request) {

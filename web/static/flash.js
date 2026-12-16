@@ -45,16 +45,45 @@ function flashEditor() {
 
 // The server holds a short rolling preview. Decode stereo float32 in absolute
 // frame order; Web Audio handles resampling to the listener's output device.
+//
+// Chunks arrive in poll responses that may be faster or slower than real time,
+// so keep decoded buffers in a queue and schedule them on the AudioContext
+// timeline with a bounded lookahead. Never drop a received chunk: advancing
+// the download cursor past dropped audio makes the preview jump and stutter.
 function flashPlayer() {
-  let context, next = 0, cursor = 0, take = '';
+  const LEAD = 0.2;      // lead when starting or recovering from a gap
+  const HORIZON = 5;     // seconds of audio scheduled in Web Audio ahead
+  let context, cursor = 0, take = '', pending = [], next = -1, pumpTimer = null;
+
+  function clearPump() {
+    if (pumpTimer) { clearTimeout(pumpTimer); pumpTimer = null; }
+  }
+  function pump() {
+    clearPump();
+    if (!context || !pending.length) return;
+    const now = context.currentTime;
+    if (next < now) next = now + LEAD;
+    while (pending.length && next < now + HORIZON) {
+      const buffer = pending.shift();
+      const node = context.createBufferSource();
+      node.buffer = buffer;
+      node.connect(context.destination);
+      node.start(next);
+      next += buffer.duration;
+    }
+    if (pending.length) pumpTimer = setTimeout(pump, 120);
+  }
   function stop() {
+    clearPump();
     if (context) context.close().catch(() => {});
-    context = null; next = cursor = 0; take = '';
+    context = null; cursor = 0; take = ''; pending = []; next = -1;
   }
   return {
     stop,
     async start() {
-      stop(); context = new AudioContext(); await context.resume();
+      stop();
+      context = new AudioContext();
+      await context.resume();
     },
     query() { return context ? `?listen=1&after=${cursor}&take=${encodeURIComponent(take)}` : ''; },
     play(id, chunks) {
@@ -72,19 +101,16 @@ function flashPlayer() {
         if (skip >= frames) continue;
         if (chunk.Start > cursor) notice = 'Joined mid-take. The final recording will include the earlier audio.';
         cursor = chunk.Start + frames;
-        if (next > context.currentTime + 8) { notice = 'Preview skipped ahead to keep up.'; continue; }
         const bytes = new DataView(Uint8Array.from(raw, c => c.charCodeAt(0)).buffer);
         const buffer = context.createBuffer(2, frames - skip, 48000);
         const left = buffer.getChannelData(0), right = buffer.getChannelData(1);
         for (let i = skip; i < frames; i++) {
-          left[i-skip] = bytes.getFloat32(i*8, true);
-          right[i-skip] = bytes.getFloat32(i*8+4, true);
+          left[i - skip] = bytes.getFloat32(i * 8, true);
+          right[i - skip] = bytes.getFloat32(i * 8 + 4, true);
         }
-        const node = context.createBufferSource();
-        node.buffer = buffer; node.connect(context.destination);
-        next = Math.max(next, context.currentTime + 0.08);
-        node.start(next); next += buffer.duration;
+        pending.push(buffer);
       }
+      pump();
       return notice;
     }
   };
@@ -112,7 +138,7 @@ function flashJob() {
     async toggle() {
       if (this.listening) { player.stop(); this.listening = false; return; }
       document.querySelectorAll('audio').forEach(el => el.pause());
-      try { await player.start(); this.listening = true; this.notice = 'Waiting for audio…'; }
+      try { await player.start(); this.listening = true; this.notice = 'Waiting for audio…'; clearTimeout(timer); this.poll(); }
       catch { player.stop(); this.notice = 'Live playback is unavailable. Listen to the finished recording instead.'; }
     },
     async control(action) {
@@ -154,7 +180,7 @@ function flashJob() {
           if (!player.query()) this.listening = false;
         }
       } catch { this.notice = 'Reconnecting to this take…'; }
-      if (!disposed && seq === generation) timer = setTimeout(() => this.poll(), this.listening ? 500 : 2000);
+      if (!disposed && seq === generation) timer = setTimeout(() => this.poll(), this.listening ? 250 : 2000);
     }
   };
 }

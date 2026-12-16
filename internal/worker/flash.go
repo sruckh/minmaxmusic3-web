@@ -13,6 +13,18 @@ import (
 	"github.com/sruckh/minmaxmusic3-web/internal/store"
 )
 
+// Preview retention and response limits. Audio arrives from the worker in
+// bursts while the browser polls periodically, so keep enough history that a
+// burst never leaves the rolling window before the browser can fetch it, and
+// cap each response so one poll stays reasonably sized.
+const (
+	previewSampleRate     = 48000
+	previewFrameBytes     = 8
+	previewKeepFrames     = 60 * previewSampleRate
+	previewMaxChunks      = 512
+	previewResponseFrames = 4 * previewSampleRate
+)
+
 // One Flash slot. Browser reads are snapshots, never backpressure on inference.
 type Flash struct {
 	Client *ace.Client
@@ -43,10 +55,17 @@ func (f *Flash) Snapshot(id string, after int64, take string) (Preview, []Chunk)
 	if take != f.live.Take {
 		after = 0
 	}
+	var frames int64
 	for _, p := range f.chunks {
-		if p.Start+int64(len(p.PCM)/8) > after {
-			out = append(out, p)
+		chunkFrames := int64(len(p.PCM) / previewFrameBytes)
+		if p.Start+chunkFrames <= after {
+			continue
 		}
+		if len(out) > 0 && frames >= previewResponseFrames {
+			break
+		}
+		out = append(out, p)
+		frames += chunkFrames
 	}
 	return f.live, out
 }
@@ -82,7 +101,7 @@ func (f *Flash) event(e ace.Event) {
 	case "pcm":
 		f.chunks = append(f.chunks, Chunk{e.Start, e.PCM})
 		f.size += len(e.PCM)
-		for f.size > 8*48000*8 || len(f.chunks) > 128 {
+		for f.size > previewKeepFrames*previewFrameBytes || len(f.chunks) > previewMaxChunks {
 			f.size -= len(f.chunks[0].PCM)
 			f.chunks[0] = Chunk{}
 			f.chunks = f.chunks[1:]
