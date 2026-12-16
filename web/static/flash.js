@@ -94,8 +94,8 @@ function flashJob() {
   const player = flashPlayer();
   let path, timer, disposed = false, generation = 0;
   return {
-    job: {}, live: {}, notice: '', listening: false, sending: false, pending: '',
-    watchTake(id) { path = '/flash/jobs/' + encodeURIComponent(id); this.poll(); },
+    job: {}, live: {}, notice: '', listening: false, sending: false, pending: '', root: null,
+    watchTake(id, root) { this.root = root || null; path = '/flash/jobs/' + encodeURIComponent(id); this.poll(); },
     destroy() { disposed = true; clearTimeout(timer); player.stop(); },
     get actions() {
       switch (this.job.state) {
@@ -126,7 +126,10 @@ function flashJob() {
         if (!res.ok) throw Error(await res.text());
         if (action === 'delete') {
           this.destroy();
-          this.$el.remove();
+          // $el inside a click handler is the button that fired, not the
+          // component root; use the section captured when the monitor started.
+          const card = this.root || (this.$el && this.$el.closest('.ace-controls'));
+          if (card) card.remove();
           return;
         }
         this.pending = action; this.notice = 'Requested: ' + action;

@@ -43,6 +43,14 @@ func withYue2(c *config.Config) { c.Yue2Endpoint = c.RunPodEndpoint }
 // unable to dequeue.
 func withYue2Frozen(c *config.Config) { withYue2(c); c.MaxInFlight = 0 }
 
+// withAce registers Flash with fixture credentials so its assistant profile is
+// reachable.
+func withAce(c *config.Config) {
+	c.AceEndpoint = "fixture"
+	c.AceRunPodKey = "fixture-runpod"
+	c.AceKey = strings.Repeat("k", 32)
+}
+
 // newEngineEnv is newTestEnv with an engine-configuring tweak applied. The
 // harness's own newTestEnvWith hands back the *unwrapped* handler, so the
 // session has to be added here — these tests are about which engine ran, not
@@ -122,6 +130,28 @@ func TestAssistantKeepsMiniMaxFormatOnTheOriginalEngine(t *testing.T) {
 
 // A YuE2 reply reaches the YuE2 parser, so the same assistant call under the
 // original engine cannot quietly succeed by parsing it as JSON.
+// Flash's songwriter prompt returns markdown with fenced Caption/Lyrics/
+// Settings blocks; the parsed draft carries those settings to the form.
+func TestAssistantParsesAceSongwriterReply(t *testing.T) {
+	h, up, _ := newEngineEnv(t, withAce)
+	up.llmReply = "**Title:** Rust and Gold\n**Form:** Strophic\n\n### Caption\n```\nWarm Americana folk ballad\n```\n\n### Lyrics\n```\n[Verse 1]\nThere's a Ford out back\n```\n\n### Settings\n```json\n{\"bpm\": 74, \"keyscale\": \"G major\", \"timesignature\": 4, \"duration\": 170}\n```\n"
+	code, draft := askAssistant(t, h, "a song about my grandpa's old pickup truck", "ace_music_v1_flash")
+	if code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", code)
+	}
+	if draft["title"] != "Rust and Gold" || draft["instructions"] != "Warm Americana folk ballad" ||
+		draft["input"] != "[Verse 1]\nThere's a Ford out back" {
+		t.Fatalf("unexpected draft: %v", draft)
+	}
+	if draft["bpm"] != float64(74) || draft["keyscale"] != "G major" ||
+		draft["timesignature"] != float64(4) || draft["audio_duration"] != float64(170) {
+		t.Fatalf("settings missing from draft: %v", draft)
+	}
+	if !strings.Contains(up.LLMBody, "test ace prompt") {
+		t.Error("the ACE songwriter system prompt was not sent")
+	}
+}
+
 func TestAssistantDoesNotCrossTheEngineFormats(t *testing.T) {
 	h, up, _ := newEngineEnv(t, withYue2)
 	up.llmReply = yue2AssistantReply

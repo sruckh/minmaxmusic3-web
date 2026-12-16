@@ -189,6 +189,8 @@ func newTestEnvWith(t *testing.T, tweak func(*config.Config)) (http.Handler, *st
 			StyleSystem: "test minimax style prompt", ParseStyle: llm.ParseMiniMaxStyle},
 		store.EngineYue2: {System: "test yue2 prompt", Parse: llm.ParseYue2Draft,
 			StyleSystem: "test yue2 style prompt", ParseStyle: llm.ParseYue2Style},
+		store.EngineAce: {System: "test ace prompt", Parse: llm.ParseAceDraft,
+			StyleSystem: "test ace style prompt", ParseStyle: llm.ParseYue2Style},
 	}
 	if err := s.Start(); err != nil {
 		t.Fatal(err)

@@ -72,6 +72,9 @@
         <p style="font-size:0.85rem; color:var(--text-secondary); margin:0 0 12px 0;" x-show="engine === 'yue2' && !isCover" x-cloak>
           Describe your song idea in plain English — the assistant drafts a YuE2 style line, tagged lyrics, and a planning depth, and tells you what it assumed.
         </p>
+        <p style="font-size:0.85rem; color:var(--text-secondary); margin:0 0 12px 0;" x-show="isAce" x-cloak>
+          Describe your song idea in plain English — the assistant drafts a title, a tagged Flash caption and lyrics, and tempo, key, metre and duration settings.
+        </p>
         <label for="idea" class="field-label" style="display:block; margin-bottom:6px;">Your idea</label>
         <div style="display:flex; gap:8px; flex-wrap:wrap;">
           <!-- x-ref so the panel can put the cursor here the moment it opens. A
@@ -525,7 +528,15 @@ function mm3Page() {
         // Falsy, not undefined: YuE2 has no duration parameter and answers 0,
         // which must not be clamped to the 30s floor and shown as a choice the
         // user never made. The length control is hidden under YuE2 anyway.
-        if (!this.isAce && d.audio_duration) this.dur = mm3ClampDur(d.audio_duration);
+        if (this.isAce) {
+          if (typeof d.title === 'string' && d.title.trim()) this.title = d.title.trim();
+          if (d.audio_duration) this.ace.duration = String(d.audio_duration);
+          if (d.bpm) this.ace.bpm = String(d.bpm);
+          if (typeof d.keyscale === 'string' && d.keyscale.trim()) this.ace.keyscale = d.keyscale.trim();
+          if (d.timesignature) this.ace.timesignature = String(d.timesignature);
+        } else if (d.audio_duration) {
+          this.dur = mm3ClampDur(d.audio_duration);
+        }
         if (d.seed != null) this.seed = d.seed;
         // Present only on a YuE2 draft. An empty COT is left as-is so the
         // engine applies its own default rather than a value invented here.

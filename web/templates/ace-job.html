@@ -1,7 +1,7 @@
 {{define "ace-jobs"}}
 <div x-data="{ids: []}" x-init="fetch('/flash/active').then(r => r.json()).then(data => ids = data || []).catch(() => {})">
   <template x-for="jobId in ids" :key="jobId">
-    <section class="panel ace-controls" x-data="flashJob()" x-init="watchTake(jobId)">
+    <section class="panel ace-controls" x-data="flashJob()" x-init="watchTake(jobId, $el)">
       {{template "ace-monitor"}}
     </section>
   </template>

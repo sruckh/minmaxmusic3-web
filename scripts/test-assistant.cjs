@@ -41,6 +41,14 @@ async function run() {
   response = { ok: true, status: 200, json: async () => ({ input: 'updated words', instructions: 'new style', audio_duration: 45 }) };
   await p.ask(); assert.equal(p.lyrics, 'updated words'); assert.equal(p.caption, 'new style');
 
+  const ace = page(); ace.engine = 'ace_music_v1_flash';
+  response = { ok: true, status: 200, json: async () => ({ title: 'Rust and Gold', input: '[Verse]\nFord out back', instructions: 'Warm Americana', bpm: 74, keyscale: 'G major', timesignature: 4, audio_duration: 170 }) };
+  await ace.ask();
+  assert.equal(ace.title, 'Rust and Gold'); assert.equal(ace.lyrics, '[Verse]\nFord out back');
+  assert.equal(ace.caption, 'Warm Americana'); assert.equal(ace.ace.bpm, '74');
+  assert.equal(ace.ace.keyscale, 'G major'); assert.equal(ace.ace.timesignature, '4');
+  assert.equal(ace.ace.duration, '170'); assert.equal(ace.dur, 30, 'ACE duration does not overwrite MiniMax duration');
+
   p.lyrics = 'still my words'; p.caption = 'still my style';
   response = { ok: true, status: 200, redirected: true, url: 'https://app.example.test/login', json: async () => { throw new Error('HTML login'); } };
   await p.ask(); assert.match(p.error, /session expired/); assert.equal(p.lyrics, 'still my words');

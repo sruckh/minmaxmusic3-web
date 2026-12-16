@@ -50,6 +50,13 @@ type Draft struct {
 	Instructions string  `json:"instructions"`
 	AudioDur     float64 `json:"audio_duration"`
 	Seed         *int64  `json:"seed"`
+	// Title and ACE settings come from the Flash songwriter prompt's
+	// Settings block and are zero for the other engines, which have no title
+	// or exact tempo/key/metre fields in this contract.
+	Title         string  `json:"title,omitempty"`
+	BPM           float64 `json:"bpm,omitempty"`
+	KeyScale      string  `json:"keyscale,omitempty"`
+	TimeSignature int     `json:"timesignature,omitempty"`
 	// Cot is YuE2's symbolic-planning depth: full, melody or off. Empty means
 	// "whatever the worker does by default", which is the right answer for
 	// MiniMax, which has no such parameter.

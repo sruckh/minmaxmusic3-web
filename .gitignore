@@ -60,3 +60,6 @@ favicon_io.zip
 
 # graft's local graph cache — regenerable, not committed (run `graft build`).
 /graft/
+
+# Local working copy of the ACE songwriter prompt; the app reads shared/llm-assistant-system-prompt-ace.md
+/ACE-Music-V1-Flash-Songwriter-System-Prompt.md

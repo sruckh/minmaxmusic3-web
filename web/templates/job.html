@@ -1,5 +1,5 @@
 {{if eq .Job.Engine "ace_music_v1_flash"}}
-<section class="panel ace-controls" data-id="{{.Job.ID}}" x-data="flashJob()" x-init="watchTake($el.dataset.id)">
+<section class="panel ace-controls" data-id="{{.Job.ID}}" x-data="flashJob()" x-init="watchTake($el.dataset.id, $el)">
   {{template "ace-monitor"}}
 </section>
 {{else if .Done}}

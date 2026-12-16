@@ -24,7 +24,8 @@ function mm3Defaults() {
            key: 'C Major', vocals: true, engine: 'minimax', cot: '', instrumental: false,
            mode: 'create', styleStrength: 'balanced', findLyrics: false,
            ace: {mode: 'generate', instrumental: false, abc: '', source: '', sourceTitle: '',
-                 streaming: true, count: 2, preserve: 'melody_and_chords', sampler: '', redo: '', score_batch: ''} };
+                 streaming: true, count: 2, preserve: 'melody_and_chords', sampler: '', redo: '', score_batch: '',
+                 duration: '', max_duration: '', bpm: '', keyscale: '', timesignature: ''} };
 }
 
 // window.MM3_USER is set by the head template; the empty name is the signed-out

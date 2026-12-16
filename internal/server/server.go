@@ -134,7 +134,8 @@ func New(cfg *config.Config, log *slog.Logger) (*Server, error) {
 			// engine" has one vocabulary across the app.
 			Profiles: map[string]llm.Profile{
 				store.EngineAce: {
-					System: `Write a song for ACE Music V1 Flash. Return only JSON with input (lyrics with section tags on separate lines) and instructions (a short musical caption describing sound, style and arrangement). Keep both strings together within 4096 characters. Preserve supplied words unless asked to change them.`, Parse: llm.ParseDraft,
+					System:      assistantPrompt(cfg, log, "llm-assistant-system-prompt-ace.md"),
+					Parse:       llm.ParseAceDraft,
 					StyleSystem: `Revise the ACE Music V1 Flash caption in the requested direction. Return only the new caption in one concise line of musical language, without headings or lyrics.`, ParseStyle: llm.ParseYue2Style,
 				},
 				store.EngineMiniMax: {
